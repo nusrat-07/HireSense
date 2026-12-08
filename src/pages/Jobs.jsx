@@ -1,81 +1,90 @@
 
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { apiRequest } from '../services/api'
 
-const JOBS_KEY = 'hireai_jobs'
 const SESSION_KEY = 'hireai_current_user'
+const TOKEN_KEY = 'hireai_access_token'
 
-/* =================================
-   READ CURRENT USER
-================================= */
-
-function readUser() {
+function getSession() {
   try {
-    const saved =
-      sessionStorage.getItem(SESSION_KEY) ||
-      localStorage.getItem(SESSION_KEY)
+    const storage = sessionStorage.getItem(SESSION_KEY)
+      ? sessionStorage
+      : localStorage
 
-    return saved ? JSON.parse(saved) : null
+    const user = JSON.parse(
+      storage.getItem(SESSION_KEY) || 'null'
+    )
+
+    if (!user) return null
+
+    const token =
+      user.access_token ||
+      user.accessToken ||
+      user.token ||
+      storage.getItem(TOKEN_KEY)
+
+    const role = user.role || user.accountType
+
+    if (!token || !['candidate', 'recruiter'].includes(role)) {
+      return null
+    }
+
+    return { user, token, role }
   } catch {
     return null
   }
 }
 
-/* =================================
-   READ SAVED JOBS
-================================= */
-
-function readJobs() {
-  try {
-    const saved = JSON.parse(
-      localStorage.getItem(JOBS_KEY) || '[]'
-    )
-
-    if (!Array.isArray(saved)) return []
-
-    return saved.filter(
-      (job) =>
-        job &&
-        job.id != null &&
-        String(job.status || '')
-          .trim()
-          .toLowerCase() === 'active'
-    )
-  } catch {
-    return []
-  }
-}
-
 function normalize(value) {
-  return String(value ?? '')
-    .trim()
-    .toLowerCase()
+  return String(value ?? '').trim().toLowerCase()
 }
 
-function getJobType(job) {
-  return job.jobType || job.type || ''
+function formatJobType(value) {
+  const labels = {
+    full_time: 'Full-time',
+    part_time: 'Part-time',
+    contract: 'Contract',
+    internship: 'Internship',
+    temporary: 'Temporary',
+  }
+
+  return labels[value] || value || 'Not specified'
 }
 
-function getOptions(jobs, getValue) {
+function formatWorkMode(value) {
+  const labels = {
+    onsite: 'On-site',
+    remote: 'Remote',
+    hybrid: 'Hybrid',
+  }
+
+  return labels[value] || value || 'Not specified'
+}
+
+function getOptions(jobs, key) {
   return [
     ...new Set(
-      jobs
-        .map(getValue)
-        .map((value) => String(value || '').trim())
-        .filter(Boolean)
+      jobs.map((job) => job[key]).filter(Boolean)
     ),
   ].sort()
 }
 
-function getSkills(skills) {
-  if (Array.isArray(skills)) {
-    return skills.map(String).filter(Boolean)
+function formatSalary(min, max) {
+  const hasMin = min != null && min !== ''
+  const hasMax = max != null && max !== ''
+
+  const format = (value) =>
+    Number(value).toLocaleString('en-US')
+
+  if (hasMin && hasMax) {
+    return `${format(min)} - ${format(max)}`
   }
 
-  return String(skills || '')
-    .split(/[,;\n]+/)
-    .map((skill) => skill.trim())
-    .filter(Boolean)
+  if (hasMin) return `From ${format(min)}`
+  if (hasMax) return `Up to ${format(max)}`
+
+  return 'Not specified'
 }
 
 function formatDate(value) {
@@ -92,105 +101,118 @@ function formatDate(value) {
   })
 }
 
-/* =================================
-   JOBS PAGE
-================================= */
-
 function Jobs() {
-  const currentUser = useMemo(readUser, [])
-  const jobs = useMemo(readJobs, [])
+  const navigate = useNavigate()
+
+  const session = useMemo(getSession, [])
+
+  const [jobs, setJobs] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
 
   const [search, setSearch] = useState('')
-  const [locationFilter, setLocationFilter] =
-    useState('')
+  const [locationFilter, setLocationFilter] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [sortBy, setSortBy] = useState('latest')
 
-  const [typeFilter, setTypeFilter] =
-    useState('')
+  /*
+    LOAD ACTIVE JOBS FROM BACKEND
+  */
 
-  const [categoryFilter, setCategoryFilter] =
-    useState('')
+  useEffect(() => {
+    let cancelled = false
 
-  const [sortBy, setSortBy] =
-    useState('latest')
+    async function loadJobs() {
+      setLoading(true)
+      setError('')
 
-  /* =================================
-     FILTER OPTIONS
-  ================================= */
+      if (!session) {
+        navigate('/login', { replace: true })
+        return
+      }
 
-  const locations = getOptions(
-    jobs,
-    (job) => job.location
-  )
+      try {
+        const data = await apiRequest('/jobs', {
+          method: 'GET',
+          token: session.token,
+        })
 
-  const jobTypes = getOptions(
-    jobs,
-    getJobType
-  )
+        if (cancelled) return
 
-  const categories = getOptions(
-    jobs,
-    (job) => job.category
-  )
+        if (!Array.isArray(data)) {
+          throw new Error('Invalid job list response.')
+        }
 
-  /* =================================
-     SEARCH AND FILTER
-  ================================= */
+        setJobs(
+          data.filter((job) => job.status === 'active')
+        )
+      } catch (err) {
+        if (cancelled) return
+
+        if (err.status === 401) {
+          navigate('/login', { replace: true })
+          return
+        }
+
+        setJobs([])
+        setError(err.message || 'Unable to load jobs.')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    loadJobs()
+
+    return () => {
+      cancelled = true
+    }
+  }, [session, navigate, reloadKey])
+
+  /*
+    SEARCH AND FILTER
+  */
+
+  const locations = getOptions(jobs, 'location')
+  const jobTypes = getOptions(jobs, 'job_type')
+  const categories = getOptions(jobs, 'category')
 
   const filteredJobs = useMemo(() => {
     const keyword = normalize(search)
 
     const results = jobs.filter((job) => {
       const searchableText = [
-        job.title,
-        job.company,
+        job.job_title,
+        job.company_name,
         job.location,
         job.category,
         job.description,
         job.requirements,
-        getJobType(job),
-        ...getSkills(job.skills),
+        formatJobType(job.job_type),
+        formatWorkMode(job.work_mode),
+        ...(Array.isArray(job.skills) ? job.skills : []),
       ]
         .map(normalize)
         .join(' ')
 
-      const matchesSearch =
-        !keyword ||
-        searchableText.includes(keyword)
-
-      const matchesLocation =
-        !locationFilter ||
-        normalize(job.location) ===
-          normalize(locationFilter)
-
-      const matchesType =
-        !typeFilter ||
-        normalize(getJobType(job)) ===
-          normalize(typeFilter)
-
-      const matchesCategory =
-        !categoryFilter ||
-        normalize(job.category) ===
-          normalize(categoryFilter)
-
       return (
-        matchesSearch &&
-        matchesLocation &&
-        matchesType &&
-        matchesCategory
+        searchableText.includes(keyword) &&
+        (!locationFilter || job.location === locationFilter) &&
+        (!typeFilter || job.job_type === typeFilter) &&
+        (!categoryFilter || job.category === categoryFilter)
       )
     })
 
     return results.sort((a, b) => {
       if (sortBy === 'title') {
-        return String(a.title || '')
-          .localeCompare(String(b.title || ''))
+        return String(a.job_title || '').localeCompare(
+          String(b.job_title || '')
+        )
       }
 
-      const dateA =
-        Date.parse(a.createdAt || a.postedAt || '') || 0
-
-      const dateB =
-        Date.parse(b.createdAt || b.postedAt || '') || 0
+      const dateA = Date.parse(a.created_at || '') || 0
+      const dateB = Date.parse(b.created_at || '') || 0
 
       return sortBy === 'oldest'
         ? dateA - dateB
@@ -220,10 +242,6 @@ function Jobs() {
     setSortBy('latest')
   }
 
-  /* =================================
-     PAGE STYLES
-  ================================= */
-
   const inputStyle = {
     width: '100%',
     minHeight: '46px',
@@ -236,16 +254,13 @@ function Jobs() {
     boxSizing: 'border-box',
   }
 
-  /* =================================
-     PAGE INTERFACE
-  ================================= */
-
   return (
     <main className="candidate-dashboard">
 
-      {/* PAGE HEADER */}
+      {/* HEADER */}
 
       <div className="dashboard-header">
+
         <div>
           <span className="section-label">
             Career Opportunities
@@ -254,15 +269,15 @@ function Jobs() {
           <h1>Find your next opportunity.</h1>
 
           <p>
-            Explore available jobs, discover
-            new opportunities and take the
-            next step in your career.
+            Explore available jobs, discover new
+            opportunities and take the next step
+            in your career.
           </p>
         </div>
 
         <Link
           to={
-            currentUser?.accountType === 'recruiter'
+            session?.role === 'recruiter'
               ? '/recruiter-dashboard'
               : '/candidate-dashboard'
           }
@@ -270,14 +285,16 @@ function Jobs() {
         >
           Back to Dashboard
         </Link>
+
       </div>
 
-      {/* SEARCH AND FILTER PANEL */}
+      {/* SEARCH PANEL */}
 
       <section
         className="dashboard-panel"
         style={{ marginBottom: '30px' }}
       >
+
         <div className="dashboard-panel-header">
           <div>
             <span className="section-label">
@@ -289,6 +306,7 @@ function Jobs() {
         </div>
 
         <div style={{ marginBottom: '18px' }}>
+
           <label
             htmlFor="job-search"
             style={{
@@ -305,14 +323,11 @@ function Jobs() {
             type="search"
             placeholder="Search by job title, company or skills..."
             value={search}
-            onChange={(e) =>
-              setSearch(e.target.value)
-            }
+            onChange={(e) => setSearch(e.target.value)}
             style={inputStyle}
           />
-        </div>
 
-        {/* FILTERS */}
+        </div>
 
         <div
           style={{
@@ -331,15 +346,10 @@ function Jobs() {
             }
             style={inputStyle}
           >
-            <option value="">
-              All Locations
-            </option>
+            <option value="">All Locations</option>
 
             {locations.map((location) => (
-              <option
-                key={location}
-                value={location}
-              >
+              <option key={location} value={location}>
                 {location}
               </option>
             ))}
@@ -353,13 +363,11 @@ function Jobs() {
             }
             style={inputStyle}
           >
-            <option value="">
-              All Job Types
-            </option>
+            <option value="">All Job Types</option>
 
             {jobTypes.map((type) => (
               <option key={type} value={type}>
-                {type}
+                {formatJobType(type)}
               </option>
             ))}
           </select>
@@ -372,15 +380,10 @@ function Jobs() {
             }
             style={inputStyle}
           >
-            <option value="">
-              All Categories
-            </option>
+            <option value="">All Categories</option>
 
             {categories.map((category) => (
-              <option
-                key={category}
-                value={category}
-              >
+              <option key={category} value={category}>
                 {category}
               </option>
             ))}
@@ -389,22 +392,12 @@ function Jobs() {
           <select
             aria-label="Sort jobs"
             value={sortBy}
-            onChange={(e) =>
-              setSortBy(e.target.value)
-            }
+            onChange={(e) => setSortBy(e.target.value)}
             style={inputStyle}
           >
-            <option value="latest">
-              Latest Jobs
-            </option>
-
-            <option value="oldest">
-              Oldest Jobs
-            </option>
-
-            <option value="title">
-              Job Title A-Z
-            </option>
+            <option value="latest">Latest Jobs</option>
+            <option value="oldest">Oldest Jobs</option>
+            <option value="title">Job Title A-Z</option>
           </select>
 
         </div>
@@ -427,6 +420,7 @@ function Jobs() {
       <section className="dashboard-section">
 
         <div className="dashboard-section-heading">
+
           <div>
             <span className="section-label">
               Available Opportunities
@@ -436,14 +430,47 @@ function Jobs() {
           </div>
 
           <span>
-            {filteredJobs.length}{' '}
-            {filteredJobs.length === 1
-              ? 'job'
-              : 'jobs'} found
+            {loading
+              ? 'Loading...'
+              : error
+                ? 'Unavailable'
+                : `${filteredJobs.length} ${
+                    filteredJobs.length === 1
+                      ? 'job'
+                      : 'jobs'
+                  } found`}
           </span>
+
         </div>
 
-        {filteredJobs.length > 0 ? (
+        {loading ? (
+
+          <div className="dashboard-panel">
+            <h3>Loading jobs...</h3>
+            <p>Retrieving available opportunities.</p>
+          </div>
+
+        ) : error ? (
+
+          <div className="dashboard-panel">
+
+            <h3>Unable to load jobs</h3>
+
+            <p role="alert">{error}</p>
+
+            <button
+              type="button"
+              className="dashboard-primary-btn"
+              onClick={() =>
+                setReloadKey((value) => value + 1)
+              }
+            >
+              Try Again
+            </button>
+
+          </div>
+
+        ) : filteredJobs.length > 0 ? (
 
           <div
             style={{
@@ -455,24 +482,23 @@ function Jobs() {
           >
 
             {filteredJobs.map((job) => {
-              const skills = getSkills(job.skills)
 
-              const postedDate = formatDate(
-                job.createdAt || job.postedAt
-              )
+              const skills = Array.isArray(job.skills)
+                ? job.skills
+                : []
+
+              const postedDate = formatDate(job.created_at)
 
               return (
                 <article
                   className="dashboard-panel"
-                  key={job.id}
+                  key={job.job_id}
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '14px',
                   }}
                 >
-
-                  {/* COMPANY AND STATUS */}
 
                   <div
                     style={{
@@ -482,6 +508,7 @@ function Jobs() {
                       gap: '12px',
                     }}
                   >
+
                     <div
                       style={{
                         width: '48px',
@@ -496,72 +523,82 @@ function Jobs() {
                       }}
                     >
                       {String(
-                        job.company || job.title || 'J'
+                        job.company_name || 'J'
                       ).charAt(0).toUpperCase()}
                     </div>
 
-                    <span
-                      className="job-active-status"
-                    >
+                    <span className="job-active-status">
                       Active
                     </span>
+
                   </div>
 
-                  {/* JOB INFORMATION */}
-
                   <div>
+
                     <h2
                       style={{
                         fontSize: '20px',
                         margin: '0 0 6px',
                       }}
                     >
-                      {job.title || 'Job Opportunity'}
+                      {job.job_title}
                     </h2>
 
                     <p className="dashboard-muted">
-                      {job.company ||
-                        'Company not specified'}
+                      {job.company_name}
                     </p>
+
                   </div>
 
                   <div className="profile-checklist">
 
                     <div>
                       <span>Location</span>
-                      <strong>
-                        {job.location ||
-                          'Not specified'}
-                      </strong>
+                      <strong>{job.location}</strong>
                     </div>
 
                     <div>
                       <span>Job Type</span>
                       <strong>
-                        {getJobType(job) ||
-                          'Not specified'}
+                        {formatJobType(job.job_type)}
                       </strong>
                     </div>
 
-                    {job.category && (
-                      <div>
-                        <span>Category</span>
-                        <strong>
-                          {job.category}
-                        </strong>
-                      </div>
-                    )}
+                    <div>
+                      <span>Work Mode</span>
+                      <strong>
+                        {formatWorkMode(job.work_mode)}
+                      </strong>
+                    </div>
 
-                    {job.salary && (
-                      <div>
-                        <span>Salary</span>
-                        <strong>{job.salary}</strong>
-                      </div>
-                    )}
+                    <div>
+                      <span>Category</span>
+                      <strong>{job.category}</strong>
+                    </div>
+
+                    <div>
+                      <span>Salary</span>
+                      <strong>
+                        {formatSalary(
+                          job.salary_min,
+                          job.salary_max
+                        )}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Vacancies</span>
+                      <strong>{job.vacancies}</strong>
+                    </div>
+
+                    <div>
+                      <span>Deadline</span>
+                      <strong>
+                        {job.deadline || 'Not specified'}
+                      </strong>
+                    </div>
 
                   </div>
-
-                  {/* JOB DESCRIPTION */}
 
                   {job.description && (
                     <p
@@ -571,21 +608,16 @@ function Jobs() {
                         overflowWrap: 'anywhere',
                       }}
                     >
-                      {String(job.description)
-                        .length > 150
-                        ? String(job.description)
-                            .slice(0, 150) + '...'
+                      {job.description.length > 150
+                        ? job.description.slice(0, 150) + '...'
                         : job.description}
                     </p>
                   )}
 
-                  {/* REQUIRED SKILLS */}
-
                   {skills.length > 0 && (
                     <div>
-                      <strong
-                        style={{ fontSize: '13px' }}
-                      >
+
+                      <strong style={{ fontSize: '13px' }}>
                         Required Skills
                       </strong>
 
@@ -597,35 +629,32 @@ function Jobs() {
                           marginTop: '9px',
                         }}
                       >
-                        {skills.slice(0, 6).map(
-                          (skill, index) => (
-                            <span
-                              key={`${skill}-${index}`}
-                              style={{
-                                background: '#eef4ff',
-                                color: '#2563eb',
-                                padding: '6px 10px',
-                                borderRadius: '20px',
-                                fontSize: '12px',
-                              }}
-                            >
-                              {skill}
-                            </span>
-                          )
-                        )}
+
+                        {skills.slice(0, 6).map((skill) => (
+                          <span
+                            key={skill}
+                            style={{
+                              background: '#eef4ff',
+                              color: '#2563eb',
+                              padding: '6px 10px',
+                              borderRadius: '20px',
+                              fontSize: '12px',
+                            }}
+                          >
+                            {skill}
+                          </span>
+                        ))}
+
                       </div>
+
                     </div>
                   )}
 
                   {postedDate && (
-                    <small
-                      className="dashboard-muted"
-                    >
+                    <small className="dashboard-muted">
                       Posted {postedDate}
                     </small>
                   )}
-
-                  {/* JOB ACTIONS */}
 
                   <div
                     style={{
@@ -638,20 +667,25 @@ function Jobs() {
                   >
 
                     <Link
-                      to={`/jobs/${job.id}?source=recruiter`}
+                      to={`/jobs/${job.job_id}`}
                       className="dashboard-secondary-btn"
                     >
                       View Details
                     </Link>
 
-                    {currentUser?.accountType ===
-                      'candidate' && (
-                      <Link
-                        to={`/apply/${job.id}?source=recruiter`}
+                    {session?.role === 'candidate' && (
+                      <button
+                        type="button"
                         className="dashboard-primary-btn"
+                        disabled
+                        title="Application integration is pending"
+                        style={{
+                          opacity: 0.6,
+                          cursor: 'not-allowed',
+                        }}
                       >
                         Apply Now
-                      </Link>
+                      </button>
                     )}
 
                   </div>
@@ -672,15 +706,6 @@ function Jobs() {
             }}
           >
 
-            <div
-              style={{
-                fontSize: '38px',
-                marginBottom: '12px',
-              }}
-            >
-              🔍
-            </div>
-
             <h3>
               {hasFilters
                 ? 'No matching jobs found'
@@ -690,7 +715,7 @@ function Jobs() {
             <p className="dashboard-muted">
               {hasFilters
                 ? 'Try a different keyword or clear your filters.'
-                : 'New opportunities will appear here when recruiters publish job listings.'}
+                : 'New opportunities will appear when recruiters publish jobs.'}
             </p>
 
             {hasFilters && (
@@ -703,16 +728,14 @@ function Jobs() {
               </button>
             )}
 
-            {!hasFilters &&
-              currentUser?.accountType ===
-                'recruiter' && (
-                <Link
-                  to="/post-job"
-                  className="dashboard-primary-btn"
-                >
-                  + Post a Job
-                </Link>
-              )}
+            {!hasFilters && session?.role === 'recruiter' && (
+              <Link
+                to="/post-job"
+                className="dashboard-primary-btn"
+              >
+                + Post a Job
+              </Link>
+            )}
 
           </div>
 

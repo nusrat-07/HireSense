@@ -1,219 +1,183 @@
+
+import { useEffect, useMemo, useState } from 'react'
 import {
   Link,
   useParams,
-  useSearchParams,
+  useNavigate,
 } from 'react-router-dom'
+import { apiRequest } from '../services/api'
 
-const sampleJobs = [
-  {
-    id: 1,
-    title: 'Frontend Developer',
-    company: 'TechNova Inc.',
-    location: 'New York, NY',
-    jobType: 'Full Time',
-    workMode: 'On-site',
-    salaryMin: 80000,
-    salaryMax: 100000,
-    skills: [
-      'React',
-      'JavaScript',
-      'CSS',
-    ],
-    description:
-      'We are looking for a Frontend Developer to build modern, responsive, and user-friendly web applications.',
-  },
-  {
-    id: 2,
-    title: 'UI/UX Designer',
-    company: 'CreativeLabs',
-    location: 'Remote',
-    jobType: 'Full Time',
-    workMode: 'Remote',
-    salaryMin: 70000,
-    salaryMax: 90000,
-    skills: [
-      'Figma',
-      'UI Design',
-      'Prototyping',
-    ],
-    description:
-      'We are looking for a UI/UX Designer to create clean, intuitive, and engaging digital experiences.',
-  },
-  {
-    id: 3,
-    title: 'Backend Developer',
-    company: 'CloudCore',
-    location: 'Boston, MA',
-    jobType: 'Full Time',
-    workMode: 'Hybrid',
-    salaryMin: 90000,
-    salaryMax: 115000,
-    skills: [
-      'Node.js',
-      'Express',
-      'MongoDB',
-    ],
-    description:
-      'We are looking for a Backend Developer to build secure, scalable, and reliable server-side applications.',
-  },
-]
+const SESSION_KEY = 'hireai_current_user'
+const TOKEN_KEY = 'hireai_access_token'
+
+function getSession() {
+  try {
+    const storage = sessionStorage.getItem(SESSION_KEY)
+      ? sessionStorage
+      : localStorage
+
+    const user = JSON.parse(
+      storage.getItem(SESSION_KEY) || 'null'
+    )
+
+    if (!user) return null
+
+    const token =
+      user.access_token ||
+      user.accessToken ||
+      user.token ||
+      storage.getItem(TOKEN_KEY)
+
+    const role = user.role || user.accountType
+
+    if (!token || !['candidate', 'recruiter'].includes(role)) {
+      return null
+    }
+
+    return { user, token, role }
+  } catch {
+    return null
+  }
+}
+
+function formatSalary(min, max) {
+  const hasMin = min != null && min !== ''
+  const hasMax = max != null && max !== ''
+
+  const format = (value) =>
+    Number(value).toLocaleString('en-US')
+
+  if (hasMin && hasMax) {
+    return `${format(min)} - ${format(max)}`
+  }
+
+  if (hasMin) return `From ${format(min)}`
+  if (hasMax) return `Up to ${format(max)}`
+
+  return 'Not specified'
+}
+
+function formatJobType(value) {
+  const labels = {
+    full_time: 'Full-time',
+    part_time: 'Part-time',
+    contract: 'Contract',
+    internship: 'Internship',
+    temporary: 'Temporary',
+  }
+
+  return labels[value] || value || 'Not specified'
+}
+
+function formatWorkMode(value) {
+  const labels = {
+    onsite: 'On-site',
+    remote: 'Remote',
+    hybrid: 'Hybrid',
+  }
+
+  return labels[value] || value || 'Not specified'
+}
+
+function getToday() {
+  const now = new Date()
+
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+}
 
 function JobDetails() {
   const { id } = useParams()
-  const [searchParams] =
-    useSearchParams()
+  const navigate = useNavigate()
 
-  const source =
-    searchParams.get('source')
+  const session = useMemo(getSession, [])
+
+  const [job, setJob] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
 
   /*
-    --------------------------------
-    LOAD RECRUITER JOBS
-    --------------------------------
+    LOAD JOB DETAILS FROM BACKEND
   */
 
-  const getRecruiterJobs = () => {
-    try {
-      const saved =
-        localStorage.getItem(
-          'hireai_jobs'
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadJob() {
+      setLoading(true)
+      setError('')
+      setJob(null)
+
+      if (!session) {
+        navigate('/login', { replace: true })
+        return
+      }
+
+      try {
+        const data = await apiRequest(
+          `/jobs/${encodeURIComponent(id)}`,
+          {
+            method: 'GET',
+            token: session.token,
+          }
         )
 
-      if (!saved) {
-        return []
-      }
+        if (cancelled) return
 
-      const parsed =
-        JSON.parse(saved)
+        if (
+          !data?.job_id ||
+          String(data.job_id) !== String(id)
+        ) {
+          throw new Error('Invalid job details response.')
+        }
 
-      return Array.isArray(parsed)
-        ? parsed
-        : []
-    } catch (error) {
-      console.error(
-        'Could not load jobs:',
-        error
-      )
+        setJob(data)
+      } catch (err) {
+        if (cancelled) return
 
-      return []
-    }
-  }
+        if (err.status === 401) {
+          navigate('/login', { replace: true })
+          return
+        }
 
-  const recruiterJobs =
-    getRecruiterJobs()
-
-  /*
-    --------------------------------
-    FIND JOB
-    --------------------------------
-  */
-
-  let job = null
-  let jobSource = source
-
-  if (source === 'recruiter') {
-    job =
-      recruiterJobs.find(
-        (item) =>
-          String(item.id) ===
-          String(id)
-      ) || null
-  } else if (source === 'sample') {
-    job =
-      sampleJobs.find(
-        (item) =>
-          String(item.id) ===
-          String(id)
-      ) || null
-  } else {
-    /*
-      Fallback for old links.
-    */
-
-    job =
-      recruiterJobs.find(
-        (item) =>
-          String(item.id) ===
-          String(id)
-      ) || null
-
-    if (job) {
-      jobSource = 'recruiter'
-    } else {
-      job =
-        sampleJobs.find(
-          (item) =>
-            String(item.id) ===
-            String(id)
-        ) || null
-
-      if (job) {
-        jobSource = 'sample'
+        setError(
+          err.status === 404
+            ? 'This job could not be found or is no longer available.'
+            : err.message || 'Unable to load job details.'
+        )
+      } finally {
+        if (!cancelled) setLoading(false)
       }
     }
-  }
+
+    loadJob()
+
+    return () => {
+      cancelled = true
+    }
+  }, [id, session, navigate, reloadKey])
 
   /*
-    --------------------------------
-    SALARY FORMAT
-    --------------------------------
+    LOADING STATE
   */
 
-  const formatSalary = (
-    minimum,
-    maximum
-  ) => {
-    if (!minimum && !maximum) {
-      return 'Not specified'
-    }
-
-    const formatNumber = (number) =>
-      `$${Number(
-        number
-      ).toLocaleString('en-US')}`
-
-    if (minimum && maximum) {
-      return `${formatNumber(
-        minimum
-      )} - ${formatNumber(
-        maximum
-      )}`
-    }
-
-    if (minimum) {
-      return `From ${formatNumber(
-        minimum
-      )}`
-    }
-
-    return `Up to ${formatNumber(
-      maximum
-    )}`
-  }
-
-  /*
-    --------------------------------
-    JOB NOT FOUND
-    --------------------------------
-  */
-
-  if (!job) {
+  if (loading) {
     return (
       <div className="job-details-page">
 
         <div className="job-details-card">
 
-          <h1>
-            Job Not Found
-          </h1>
+          <h1>Loading Job Details...</h1>
 
           <p>
-            This job may have been
-            removed or is no longer
-            available.
+            Retrieving job information from the server.
           </p>
 
-          <Link to="/jobs">
+          <Link to="/jobs" className="back-to-jobs">
             ← Back to Jobs
           </Link>
 
@@ -223,8 +187,53 @@ function JobDetails() {
     )
   }
 
-  const isClosed =
-    job.status === 'Closed'
+  /*
+    ERROR STATE
+  */
+
+  if (error || !job) {
+    return (
+      <div className="job-details-page">
+
+        <div className="job-details-card">
+
+          <h1>Job Unavailable</h1>
+
+          <p role="alert">
+            {error || 'Job could not be found.'}
+          </p>
+
+          <button
+            type="button"
+            className="dashboard-secondary-btn"
+            onClick={() =>
+              setReloadKey((value) => value + 1)
+            }
+          >
+            Try Again
+          </button>
+
+          <Link
+            to="/jobs"
+            className="back-to-jobs"
+            style={{ marginLeft: '12px' }}
+          >
+            ← Back to Jobs
+          </Link>
+
+        </div>
+
+      </div>
+    )
+  }
+
+  const isAvailable =
+    job.status === 'active' &&
+    (!job.deadline || job.deadline >= getToday())
+
+  const skills = Array.isArray(job.skills)
+    ? job.skills
+    : []
 
   return (
     <div className="job-details-page">
@@ -246,79 +255,76 @@ function JobDetails() {
             Job Opportunity
           </span>
 
-          <h1>
-            {job.title}
-          </h1>
+          <h1>{job.job_title}</h1>
 
-          <h3>
-            {job.company}
-          </h3>
+          <h3>{job.company_name}</h3>
 
-          {jobSource ===
-            'recruiter' && (
-            <span className="job-new-badge">
-              Recruiter Posted
-            </span>
-          )}
+          <span className="job-new-badge">
+            Recruiter Posted
+          </span>
 
         </div>
 
-        {/* INFORMATION */}
+        {/* JOB INFORMATION */}
 
         <div className="job-info-box">
 
           <p>
-            <strong>
-              Location:
-            </strong>{' '}
+            <strong>Location:</strong>{' '}
             {job.location}
           </p>
 
           <p>
-            <strong>
-              Job Type:
-            </strong>{' '}
-            {job.jobType ||
-              job.type ||
-              'Not specified'}
+            <strong>Category:</strong>{' '}
+            {job.category}
           </p>
 
-          {job.workMode && (
-            <p>
-              <strong>
-                Work Mode:
-              </strong>{' '}
-              {job.workMode}
-            </p>
-          )}
-
-          {job.experience && (
-            <p>
-              <strong>
-                Experience:
-              </strong>{' '}
-              {job.experience}
-            </p>
-          )}
+          <p>
+            <strong>Job Type:</strong>{' '}
+            {formatJobType(job.job_type)}
+          </p>
 
           <p>
-            <strong>
-              Salary:
-            </strong>{' '}
+            <strong>Work Mode:</strong>{' '}
+            {formatWorkMode(job.work_mode)}
+          </p>
+
+          <p>
+            <strong>Experience:</strong>{' '}
+            {job.experience_required || 'Not specified'}
+          </p>
+
+          <p>
+            <strong>Education:</strong>{' '}
+            {job.education_required || 'Not specified'}
+          </p>
+
+          <p>
+            <strong>Salary:</strong>{' '}
             {formatSalary(
-              job.salaryMin,
-              job.salaryMax
+              job.salary_min,
+              job.salary_max
             )}
           </p>
 
-          {job.deadline && (
-            <p>
-              <strong>
-                Application Deadline:
-              </strong>{' '}
-              {job.deadline}
-            </p>
-          )}
+          <p>
+            <strong>Vacancies:</strong>{' '}
+            {job.vacancies}
+          </p>
+
+          <p>
+            <strong>Application Deadline:</strong>{' '}
+            {job.deadline || 'Not specified'}
+          </p>
+
+          <p>
+            <strong>Status:</strong>{' '}
+            {isAvailable
+              ? 'Accepting Applications'
+              : job.status === 'draft'
+                ? 'Draft'
+                : 'Applications Closed'}
+          </p>
 
         </div>
 
@@ -326,59 +332,109 @@ function JobDetails() {
 
         <div className="job-description">
 
-          <h2>
-            Job Description
-          </h2>
+          <h2>Job Description</h2>
 
-          <p>
+          <p style={{ whiteSpace: 'pre-wrap' }}>
             {job.description}
           </p>
 
         </div>
 
-        {/* SKILLS */}
+        {/* REQUIREMENTS */}
+
+        <div className="job-description">
+
+          <h2>Job Requirements</h2>
+
+          <p style={{ whiteSpace: 'pre-wrap' }}>
+            {job.requirements}
+          </p>
+
+        </div>
+
+        {/* RESPONSIBILITIES */}
+
+        {job.responsibilities && (
+          <div className="job-description">
+
+            <h2>Job Responsibilities</h2>
+
+            <p style={{ whiteSpace: 'pre-wrap' }}>
+              {job.responsibilities}
+            </p>
+
+          </div>
+        )}
+
+        {/* REQUIRED SKILLS */}
 
         <div className="required-skills">
 
-          <h2>
-            Required Skills
-          </h2>
+          <h2>Required Skills</h2>
 
-          <div className="job-skills">
+          {skills.length > 0 ? (
 
-            {(job.skills || []).map(
-              (skill) => (
+            <div className="job-skills">
+
+              {skills.map((skill) => (
                 <span key={skill}>
                   {skill}
                 </span>
-              )
+              ))}
+
+            </div>
+
+          ) : (
+
+            <p>No specific skills listed.</p>
+
+          )}
+
+        </div>
+
+        {/* APPLICATION ACTION */}
+
+        {session?.role === 'candidate' && (
+
+          <div>
+
+            <button
+              type="button"
+              className="apply-now-btn"
+              disabled
+              style={{
+                opacity: 0.6,
+                cursor: 'not-allowed',
+              }}
+            >
+              {isAvailable
+                ? 'Apply Now'
+                : 'Applications Closed'}
+            </button>
+
+            {isAvailable && (
+              <p
+                style={{
+                  marginTop: '10px',
+                  color: '#64748b',
+                  fontSize: '13px',
+                }}
+              >
+                Application submission is not yet available.
+              </p>
             )}
 
           </div>
 
-        </div>
+        )}
 
-        {/* APPLY */}
-
-        {isClosed ? (
-
-          <button
-            type="button"
-            className="apply-now-btn"
-            disabled
-          >
-            Applications Closed
-          </button>
-
-        ) : (
-
+        {session?.role === 'recruiter' && (
           <Link
-            to={`/apply/${job.id}?source=${jobSource}`}
-            className="apply-now-btn"
+            to="/manage-jobs"
+            className="dashboard-secondary-btn"
           >
-            Apply Now
+            Manage My Jobs
           </Link>
-
         )}
 
       </div>

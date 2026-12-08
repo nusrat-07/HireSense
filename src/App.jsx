@@ -5,42 +5,26 @@ import {
   Navigate,
 } from 'react-router-dom'
 
-/* =================================
-   SHARED COMPONENTS
-================================= */
-
 import Navbar from './components/Navbar'
 import ProtectedRoute from './components/ProtectedRoute'
 import MarketingPage from './components/MarketingSections'
 
-/* =================================
-   PUBLIC PAGES
-================================= */
-
+// Public Pages
 import Home from './pages/Home'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import ForgotPassword from './pages/ForgotPassword'
 
-/* =================================
-   SHARED AUTHENTICATED PAGES
-================================= */
-
+// Shared Pages
 import Jobs from './pages/Jobs'
 import JobDetails from './pages/JobDetails'
 
-/* =================================
-   CANDIDATE PAGES
-================================= */
-
+// Candidate Pages
 import CandidateDashboard from './pages/CandidateDashboard'
 import MyProfile from './pages/MyProfile'
 import Apply from './pages/Apply'
 
-/* =================================
-   RECRUITER PAGES
-================================= */
-
+// Recruiter Pages
 import RecruiterDashboard from './pages/RecruiterDashboard'
 import PostJob from './pages/PostJob'
 import ManageJobs from './pages/ManageJobs'
@@ -48,10 +32,6 @@ import ReviewApplicants from './pages/ReviewApplicants'
 import CandidateProfile from './pages/CandidateProfile'
 import ScheduleInterview from './pages/ScheduleInterview'
 import Interviews from './pages/Interviews'
-
-/* =================================
-   AUTHENTICATION CONFIGURATION
-================================= */
 
 const SESSION_KEY = 'hireai_current_user'
 
@@ -82,14 +62,11 @@ function getCurrentUser() {
     }
 
     return user
+
   } catch {
     return null
   }
 }
-
-/* =================================
-   GUEST-ONLY ROUTES
-================================= */
 
 function GuestRoute({ children }) {
   const currentUser = getCurrentUser()
@@ -111,10 +88,6 @@ function GuestRoute({ children }) {
   return children
 }
 
-/* =================================
-   MAIN APPLICATION
-================================= */
-
 function App() {
   return (
     <>
@@ -122,9 +95,7 @@ function App() {
 
       <Routes>
 
-        {/* ================================
-            PUBLIC ROUTES
-        ================================= */}
+        {/* PUBLIC ROUTES */}
 
         <Route
           path="/"
@@ -138,9 +109,7 @@ function App() {
           }
         />
 
-        {/* ================================
-            GUEST-ONLY AUTHENTICATION ROUTES
-        ================================= */}
+        {/* AUTHENTICATION ROUTES */}
 
         <Route
           path="/login"
@@ -169,9 +138,7 @@ function App() {
           }
         />
 
-        {/* ================================
-            SHARED PROTECTED ROUTES
-        ================================= */}
+        {/* SHARED PROTECTED ROUTES */}
 
         <Route
           path="/jobs"
@@ -201,9 +168,7 @@ function App() {
           }
         />
 
-        {/* ================================
-            CANDIDATE ROUTES
-        ================================= */}
+        {/* CANDIDATE ROUTES */}
 
         <Route
           path="/candidate-dashboard"
@@ -238,9 +203,18 @@ function App() {
           }
         />
 
-        {/* ================================
-            RECRUITER ROUTES
-        ================================= */}
+        <Route
+          path="/my-interviews"
+          element={
+            <ProtectedRoute
+              allowedRole="candidate"
+            >
+              <Interviews />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* RECRUITER ROUTES */}
 
         <Route
           path="/recruiter-dashboard"
@@ -319,9 +293,7 @@ function App() {
           }
         />
 
-        {/* ================================
-            LEGACY ROUTE REDIRECTION
-        ================================= */}
+        {/* LEGACY ROUTES */}
 
         <Route
           path="/candidates"
@@ -373,9 +345,7 @@ function App() {
           }
         />
 
-        {/* ================================
-            UNKNOWN ROUTES
-        ================================= */}
+        {/* UNKNOWN ROUTES */}
 
         <Route
           path="*"

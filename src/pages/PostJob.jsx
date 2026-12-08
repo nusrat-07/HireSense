@@ -1,9 +1,73 @@
-import { useState } from 'react'
+
+import { useEffect, useState } from 'react'
 import {
   Link,
   useNavigate,
   useSearchParams,
 } from 'react-router-dom'
+import { apiRequest } from '../services/api'
+
+const SESSION_KEY = 'hireai_current_user'
+const TOKEN_KEY = 'hireai_access_token'
+
+const emptyForm = {
+  title: '',
+  category: '',
+  location: '',
+  jobType: 'full_time',
+  workMode: 'onsite',
+  experience: '',
+  education: '',
+  salaryMin: '',
+  salaryMax: '',
+  vacancies: '1',
+  deadline: '',
+  skills: '',
+  description: '',
+  requirements: '',
+  responsibilities: '',
+  status: 'active',
+}
+
+function getSession() {
+  try {
+    const storage = sessionStorage.getItem(SESSION_KEY)
+      ? sessionStorage
+      : localStorage
+
+    const user = JSON.parse(
+      storage.getItem(SESSION_KEY) || 'null'
+    )
+
+    if (!user) return null
+
+    const role = user.role || user.accountType
+
+    const token =
+      user.access_token ||
+      user.accessToken ||
+      user.token ||
+      storage.getItem(TOKEN_KEY)
+
+    if (!token || role !== 'recruiter') {
+      return null
+    }
+
+    return { user, token }
+  } catch {
+    return null
+  }
+}
+
+function getToday() {
+  const now = new Date()
+
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+}
 
 function PostJob() {
   const navigate = useNavigate()
@@ -12,360 +76,326 @@ function PostJob() {
   const editId = searchParams.get('edit')
   const isEditMode = Boolean(editId)
 
-  /*
-    --------------------------------
-    LOAD SAVED JOBS
-    --------------------------------
-  */
+  const [formData, setFormData] = useState({
+    ...emptyForm,
+  })
 
-  const getSavedJobs = () => {
-    try {
-      const savedJobs =
-        localStorage.getItem('hireai_jobs')
+  const [company, setCompany] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
 
-      if (!savedJobs) {
-        return []
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadPage() {
+      setLoading(true)
+      setError('')
+      setLoadError('')
+      setFormData({ ...emptyForm })
+      setCompany('')
+
+      const session = getSession()
+
+      if (!session) {
+        navigate('/login', { replace: true })
+        return
       }
 
-      const parsedJobs =
-        JSON.parse(savedJobs)
+      try {
+        const account = await apiRequest('/auth/me', {
+          token: session.token,
+        })
 
-      return Array.isArray(parsedJobs)
-        ? parsedJobs
-        : []
-    } catch (error) {
-      console.error(
-        'Could not load saved jobs:',
-        error
-      )
+        if (cancelled) return
 
-      return []
-    }
-  }
+        if (account.role !== 'recruiter') {
+          navigate('/candidate-dashboard', {
+            replace: true,
+          })
+          return
+        }
 
-  /*
-    --------------------------------
-    FIND JOB FOR EDITING
-    --------------------------------
-  */
+        const jobs = await apiRequest('/jobs/my-jobs', {
+          token: session.token,
+        })
 
-  const getJobForEditing = () => {
-    if (!editId) {
-      return null
-    }
+        if (cancelled) return
 
-    const jobs = getSavedJobs()
+        if (!Array.isArray(jobs)) {
+          throw new Error('Invalid job list response.')
+        }
 
-    return (
-      jobs.find(
-        (job) =>
-          String(job.id) ===
-          String(editId)
-      ) || null
-    )
-  }
+        setCompany(
+          jobs[0]?.company_name ||
+          session.user.company ||
+          session.user.company_name ||
+          ''
+        )
 
-  const jobToEdit =
-    getJobForEditing()
+        if (isEditMode) {
+          const job = jobs.find(
+            (item) =>
+              String(item.job_id) === String(editId)
+          )
 
-  /*
-    --------------------------------
-    FORM DATA
-    --------------------------------
-  */
-
-  const [formData, setFormData] =
-    useState(() => {
-      if (jobToEdit) {
-        return {
-          title:
-            jobToEdit.title || '',
-
-          company:
-            jobToEdit.company || '',
-
-          location:
-            jobToEdit.location || '',
-
-          jobType:
-            jobToEdit.jobType ||
-            'Full-time',
-
-          workMode:
-            jobToEdit.workMode ||
-            'On-site',
-
-          experience:
-            jobToEdit.experience ||
-            'Entry Level',
-
-          salaryMin:
-            jobToEdit.salaryMin || '',
-
-          salaryMax:
-            jobToEdit.salaryMax || '',
-
-          deadline:
-            jobToEdit.deadline || '',
-
-          skills:
-            Array.isArray(
-              jobToEdit.skills
+          if (!job) {
+            throw new Error(
+              'Job not found or you do not own this job.'
             )
-              ? jobToEdit.skills.join(', ')
-              : jobToEdit.skills || '',
+          }
 
-          description:
-            jobToEdit.description || '',
+          setCompany(job.company_name || '')
+
+          setFormData({
+            title: job.job_title || '',
+            category: job.category || '',
+            location: job.location || '',
+            jobType: job.job_type || 'full_time',
+            workMode: job.work_mode || 'onsite',
+            experience: job.experience_required || '',
+            education: job.education_required || '',
+            salaryMin: job.salary_min ?? '',
+            salaryMax: job.salary_max ?? '',
+            vacancies: String(job.vacancies ?? 1),
+            deadline: job.deadline || '',
+            skills: Array.isArray(job.skills)
+              ? job.skills.join(', ')
+              : '',
+            description: job.description || '',
+            requirements: job.requirements || '',
+            responsibilities: job.responsibilities || '',
+            status: job.status || 'active',
+          })
+        }
+      } catch (err) {
+        if (cancelled) return
+
+        if (err.status === 401) {
+          navigate('/login', { replace: true })
+          return
+        }
+
+        setLoadError(
+          err.message || 'Unable to load job information.'
+        )
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
         }
       }
+    }
 
-      return {
-        title: '',
-        company: '',
-        location: '',
-        jobType: 'Full-time',
-        workMode: 'On-site',
-        experience: 'Entry Level',
-        salaryMin: '',
-        salaryMax: '',
-        deadline: '',
-        skills: '',
-        description: '',
-      }
-    })
+    loadPage()
 
-  /*
-    --------------------------------
-    HANDLE INPUT CHANGE
-    --------------------------------
-  */
+    return () => {
+      cancelled = true
+    }
+  }, [editId, isEditMode, navigate])
 
-  const handleChange = (e) => {
+  function handleChange(e) {
     const { name, value } = e.target
 
-    setFormData(
-      (currentData) => ({
-        ...currentData,
-        [name]: value,
-      })
-    )
+    setFormData((previous) => ({
+      ...previous,
+      [name]: value,
+    }))
+
+    setError('')
   }
 
-  /*
-    --------------------------------
-    SUBMIT JOB
-    --------------------------------
-  */
-
-  const handleSubmit = (e) => {
+  async function handleSubmit(e) {
     e.preventDefault()
 
-    /*
-      Salary validation
-    */
+    if (submitting || loading || loadError) return
+
+    setError('')
+
+    const session = getSession()
+
+    if (!session) {
+      navigate('/login', { replace: true })
+      return
+    }
+
+    const salaryMin =
+      formData.salaryMin === ''
+        ? null
+        : Number(formData.salaryMin)
+
+    const salaryMax =
+      formData.salaryMax === ''
+        ? null
+        : Number(formData.salaryMax)
 
     if (
-      formData.salaryMin &&
-      formData.salaryMax &&
-      Number(formData.salaryMin) >
-        Number(formData.salaryMax)
+      salaryMin !== null &&
+      (!Number.isFinite(salaryMin) || salaryMin < 0)
     ) {
-      alert(
+      setError('Enter a valid minimum salary.')
+      return
+    }
+
+    if (
+      salaryMax !== null &&
+      (!Number.isFinite(salaryMax) || salaryMax < 0)
+    ) {
+      setError('Enter a valid maximum salary.')
+      return
+    }
+
+    if (
+      salaryMin !== null &&
+      salaryMax !== null &&
+      salaryMin > salaryMax
+    ) {
+      setError(
         'Maximum salary must be greater than or equal to minimum salary.'
       )
-
       return
     }
 
-    /*
-      Convert skills text into array
-    */
-
-    const skillsArray =
-      formData.skills
-        .split(',')
-        .map(
-          (skill) =>
-            skill.trim()
-        )
-        .filter(
-          (skill) =>
-            skill !== ''
-        )
-
-    const existingJobs =
-      getSavedJobs()
-
-    /*
-      --------------------------------
-      EDIT EXISTING JOB
-      --------------------------------
-    */
+    const vacancies = Number(formData.vacancies)
 
     if (
-      isEditMode &&
-      jobToEdit
+      !Number.isInteger(vacancies) ||
+      vacancies < 1 ||
+      vacancies > 10000
     ) {
-      const updatedJob = {
-        ...jobToEdit,
-
-        title:
-          formData.title,
-
-        company:
-          formData.company,
-
-        location:
-          formData.location,
-
-        jobType:
-          formData.jobType,
-
-        workMode:
-          formData.workMode,
-
-        experience:
-          formData.experience,
-
-        salaryMin:
-          formData.salaryMin,
-
-        salaryMax:
-          formData.salaryMax,
-
-        deadline:
-          formData.deadline,
-
-        skills:
-          skillsArray,
-
-        description:
-          formData.description,
-
-        updatedAt:
-          new Date().toISOString(),
-      }
-
-      const updatedJobs =
-        existingJobs.map(
-          (job) =>
-            String(job.id) ===
-            String(editId)
-              ? updatedJob
-              : job
-        )
-
-      localStorage.setItem(
-        'hireai_jobs',
-        JSON.stringify(updatedJobs)
-      )
-
-      alert(
-        `"${formData.title}" updated successfully!`
-      )
-
-      navigate('/manage-jobs')
-
+      setError('Vacancies must be between 1 and 10000.')
       return
     }
 
-    /*
-      --------------------------------
-      CREATE NEW JOB
-      --------------------------------
-    */
-
-    const newJob = {
-      id: Date.now(),
-
-      title:
-        formData.title,
-
-      company:
-        formData.company,
-
-      location:
-        formData.location,
-
-      jobType:
-        formData.jobType,
-
-      workMode:
-        formData.workMode,
-
-      experience:
-        formData.experience,
-
-      salaryMin:
-        formData.salaryMin,
-
-      salaryMax:
-        formData.salaryMax,
-
-      deadline:
-        formData.deadline,
-
-      skills:
-        skillsArray,
-
-      description:
-        formData.description,
-
-      status: 'Active',
-
-      applicants: 0,
-
-      shortlisted: 0,
-
-      createdAt:
-        new Date().toISOString(),
+    if (
+      formData.status === 'active' &&
+      formData.deadline &&
+      formData.deadline < getToday()
+    ) {
+      setError('Application deadline cannot be in the past.')
+      return
     }
 
-    const updatedJobs = [
-      ...existingJobs,
-      newJob,
+    const skills = [
+      ...new Map(
+        formData.skills
+          .split(',')
+          .map((skill) => skill.trim())
+          .filter(Boolean)
+          .map((skill) => [skill.toLowerCase(), skill])
+      ).values(),
     ]
 
-    localStorage.setItem(
-      'hireai_jobs',
-      JSON.stringify(updatedJobs)
-    )
+    if (skills.length === 0) {
+      setError('Enter at least one required skill.')
+      return
+    }
 
-    alert(
-      `"${formData.title}" published successfully!`
-    )
+    if (
+      skills.length > 100 ||
+      skills.some((skill) => skill.length > 100)
+    ) {
+      setError('Too many skills or a skill name is too long.')
+      return
+    }
 
-    navigate('/manage-jobs')
+    if (
+      formData.title.trim().length < 2 ||
+      formData.category.trim().length < 2 ||
+      formData.location.trim().length < 2 ||
+      formData.description.trim().length < 10 ||
+      formData.requirements.trim().length < 2
+    ) {
+      setError('Please enter valid job information.')
+      return
+    }
+
+    const payload = {
+      job_title: formData.title.trim(),
+      category: formData.category.trim(),
+      location: formData.location.trim(),
+      job_type: formData.jobType,
+      work_mode: formData.workMode,
+      experience_required:
+        formData.experience.trim() || null,
+      education_required:
+        formData.education.trim() || null,
+      salary_min: salaryMin,
+      salary_max: salaryMax,
+      vacancies,
+      deadline: formData.deadline || null,
+      skills,
+      description: formData.description.trim(),
+      requirements: formData.requirements.trim(),
+      responsibilities:
+        formData.responsibilities.trim() || null,
+      status: formData.status,
+    }
+
+    setSubmitting(true)
+
+    try {
+      const result = await apiRequest(
+        isEditMode
+          ? `/jobs/${encodeURIComponent(editId)}`
+          : '/jobs',
+        {
+          method: isEditMode ? 'PUT' : 'POST',
+          token: session.token,
+          body: payload,
+        }
+      )
+
+      if (!result?.job_id) {
+        throw new Error(
+          'The server returned an unexpected response. Check Manage Jobs before retrying.'
+        )
+      }
+
+      alert(
+        isEditMode
+          ? 'Job updated successfully!'
+          : formData.status === 'draft'
+            ? 'Job draft saved successfully!'
+            : 'Job published successfully!'
+      )
+
+      navigate('/manage-jobs', {
+        replace: true,
+        state: {
+          jobSaved: true,
+          jobId: result.job_id,
+        },
+      })
+    } catch (err) {
+      if (err.status === 401) {
+        navigate('/login', { replace: true })
+        return
+      }
+
+      setError(err.message || 'Unable to save the job.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  /*
-    --------------------------------
-    INVALID EDIT ID
-    --------------------------------
-  */
-
-  if (
-    isEditMode &&
-    !jobToEdit
-  ) {
+  if (loading || loadError) {
     return (
       <main className="post-job-page">
-
         <section className="post-job-card">
-
           <span className="section-label">
             Job Management
           </span>
 
           <h2>
-            Job Not Found
+            {loading
+              ? 'Loading Job Information...'
+              : 'Unable to Load Job'}
           </h2>
 
-          <p>
-            This job could not be found
-            or may have been deleted.
-          </p>
+          {loadError && (
+            <p role="alert">{loadError}</p>
+          )}
 
           <Link
             to="/manage-jobs"
@@ -373,9 +403,7 @@ function PostJob() {
           >
             Back to Manage Jobs
           </Link>
-
         </section>
-
       </main>
     )
   }
@@ -383,28 +411,21 @@ function PostJob() {
   return (
     <main className="post-job-page">
 
-      {/* HEADER */}
-
       <div className="post-job-header">
-
         <div>
-
           <span className="section-label">
             Job Management
           </span>
 
           <h1>
-            {isEditMode
-              ? 'Edit Job'
-              : 'Post a New Job'}
+            {isEditMode ? 'Edit Job' : 'Post a New Job'}
           </h1>
 
           <p>
             {isEditMode
               ? 'Update the job information, requirements and application details.'
-              : 'Create a job listing and start finding the right candidates with HireAI.'}
+              : 'Create a job listing and find the right candidates with HireSense.'}
           </p>
-
         </div>
 
         <Link
@@ -413,10 +434,7 @@ function PostJob() {
         >
           Back to Manage Jobs
         </Link>
-
       </div>
-
-      {/* FORM */}
 
       <form
         className="post-job-form"
@@ -428,25 +446,16 @@ function PostJob() {
         <section className="post-job-card">
 
           <div className="post-job-section-heading">
-
-            <h2>
-              Job Information
-            </h2>
-
+            <h2>Job Information</h2>
             <p>
-              Enter the basic information
-              about the position.
+              Enter the basic information about the position.
             </p>
-
           </div>
 
           <div className="post-job-grid">
 
             <div className="post-job-field full-width">
-
-              <label>
-                Job Title
-              </label>
+              <label>Job Title</label>
 
               <input
                 type="text"
@@ -454,271 +463,324 @@ function PostJob() {
                 placeholder="e.g. Frontend Developer"
                 value={formData.title}
                 onChange={handleChange}
+                minLength={2}
+                maxLength={150}
                 required
               />
-
             </div>
 
             <div className="post-job-field">
-
-              <label>
-                Company Name
-              </label>
+              <label>Company Name</label>
 
               <input
                 type="text"
-                name="company"
-                placeholder="Enter company name"
-                value={formData.company}
-                onChange={handleChange}
-                required
+                value={
+                  company ||
+                  'Your registered company'
+                }
+                readOnly
               />
 
+              <small>
+                Company is assigned by your recruiter account.
+              </small>
             </div>
 
             <div className="post-job-field">
+              <label>Job Category</label>
 
-              <label>
-                Location
-              </label>
+              <input
+                type="text"
+                name="category"
+                placeholder="e.g. Software Development"
+                value={formData.category}
+                onChange={handleChange}
+                minLength={2}
+                maxLength={100}
+                required
+              />
+            </div>
+
+            <div className="post-job-field">
+              <label>Location</label>
 
               <input
                 type="text"
                 name="location"
-                placeholder="e.g. New York, NY"
+                placeholder="e.g. Dhaka, Bangladesh"
                 value={formData.location}
                 onChange={handleChange}
+                minLength={2}
+                maxLength={150}
                 required
               />
-
             </div>
 
             <div className="post-job-field">
-
-              <label>
-                Job Type
-              </label>
+              <label>Job Type</label>
 
               <select
                 name="jobType"
                 value={formData.jobType}
                 onChange={handleChange}
               >
-                <option>
+                <option value="full_time">
                   Full-time
                 </option>
 
-                <option>
+                <option value="part_time">
                   Part-time
                 </option>
 
-                <option>
+                <option value="contract">
                   Contract
                 </option>
 
-                <option>
+                <option value="internship">
                   Internship
                 </option>
 
-                <option>
+                <option value="temporary">
                   Temporary
                 </option>
               </select>
-
             </div>
 
             <div className="post-job-field">
-
-              <label>
-                Work Mode
-              </label>
+              <label>Work Mode</label>
 
               <select
                 name="workMode"
                 value={formData.workMode}
                 onChange={handleChange}
               >
-                <option>
-                  On-site
-                </option>
-
-                <option>
-                  Remote
-                </option>
-
-                <option>
-                  Hybrid
-                </option>
+                <option value="onsite">On-site</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Hybrid</option>
               </select>
-
             </div>
 
             <div className="post-job-field">
+              <label>Experience Required</label>
 
-              <label>
-                Experience Level
-              </label>
-
-              <select
+              <input
+                type="text"
                 name="experience"
+                placeholder="e.g. 0-1 years"
                 value={formData.experience}
                 onChange={handleChange}
-              >
-                <option>
-                  Entry Level
-                </option>
-
-                <option>
-                  Mid Level
-                </option>
-
-                <option>
-                  Senior Level
-                </option>
-
-                <option>
-                  Lead / Manager
-                </option>
-              </select>
-
+                maxLength={100}
+              />
             </div>
 
             <div className="post-job-field">
+              <label>Education Required</label>
 
-              <label>
-                Application Deadline
-              </label>
+              <input
+                type="text"
+                name="education"
+                placeholder="e.g. BSc in CSE"
+                value={formData.education}
+                onChange={handleChange}
+                maxLength={150}
+              />
+            </div>
+
+            <div className="post-job-field">
+              <label>Number of Vacancies</label>
+
+              <input
+                type="number"
+                name="vacancies"
+                value={formData.vacancies}
+                onChange={handleChange}
+                min="1"
+                max="10000"
+                step="1"
+                required
+              />
+            </div>
+
+            <div className="post-job-field">
+              <label>Application Deadline</label>
 
               <input
                 type="date"
                 name="deadline"
                 value={formData.deadline}
                 onChange={handleChange}
+                min={
+                  formData.status === 'active'
+                    ? getToday()
+                    : undefined
+                }
                 required
               />
+            </div>
 
+            <div className="post-job-field">
+              <label>Job Status</label>
+
+              <select
+                name="status"
+                value={formData.status}
+                onChange={handleChange}
+              >
+                <option value="active">
+                  Active — Publish Job
+                </option>
+
+                <option value="draft">
+                  Draft — Save for Later
+                </option>
+
+                {isEditMode && (
+                  <option value="closed">
+                    Closed
+                  </option>
+                )}
+              </select>
             </div>
 
           </div>
-
         </section>
 
-        {/* SALARY */}
+        {/* SALARY INFORMATION */}
 
         <section className="post-job-card">
 
           <div className="post-job-section-heading">
-
-            <h2>
-              Salary Information
-            </h2>
-
+            <h2>Salary Information</h2>
             <p>
-              Add an estimated salary
-              range for this position.
+              Add an estimated salary range for this position.
             </p>
-
           </div>
 
           <div className="post-job-grid">
 
             <div className="post-job-field">
-
-              <label>
-                Minimum Salary
-              </label>
+              <label>Minimum Salary</label>
 
               <input
                 type="number"
                 name="salaryMin"
-                placeholder="e.g. 50000"
+                placeholder="e.g. 25000"
                 value={formData.salaryMin}
                 onChange={handleChange}
                 min="0"
+                max="9999999999.99"
+                step="0.01"
               />
-
             </div>
 
             <div className="post-job-field">
-
-              <label>
-                Maximum Salary
-              </label>
+              <label>Maximum Salary</label>
 
               <input
                 type="number"
                 name="salaryMax"
-                placeholder="e.g. 75000"
+                placeholder="e.g. 40000"
                 value={formData.salaryMax}
                 onChange={handleChange}
                 min="0"
+                max="9999999999.99"
+                step="0.01"
               />
-
             </div>
 
           </div>
-
         </section>
 
-        {/* SKILLS & DESCRIPTION */}
+        {/* SKILLS AND DESCRIPTION */}
 
         <section className="post-job-card">
 
           <div className="post-job-section-heading">
-
-            <h2>
-              Skills & Description
-            </h2>
-
+            <h2>Skills & Description</h2>
             <p>
-              Describe what you are
-              looking for in a candidate.
+              Describe what you are looking for in a candidate.
             </p>
-
           </div>
 
           <div className="post-job-field">
-
-            <label>
-              Required Skills
-            </label>
+            <label>Required Skills</label>
 
             <input
               type="text"
               name="skills"
-              placeholder="e.g. React, JavaScript, HTML, CSS"
+              placeholder="e.g. Python, React, JavaScript, MySQL"
               value={formData.skills}
               onChange={handleChange}
               required
             />
 
             <small>
-              Separate multiple skills
-              with commas.
+              Separate multiple skills with commas.
             </small>
-
           </div>
 
           <div className="post-job-field">
-
-            <label>
-              Job Description
-            </label>
+            <label>Job Description</label>
 
             <textarea
               name="description"
-              rows="8"
-              placeholder="Describe the role, responsibilities, requirements and benefits..."
+              rows="6"
+              placeholder="Describe the position and company..."
               value={formData.description}
               onChange={handleChange}
+              minLength={10}
+              maxLength={15000}
               required
-            ></textarea>
+            />
+          </div>
 
+          <div className="post-job-field">
+            <label>Job Requirements</label>
+
+            <textarea
+              name="requirements"
+              rows="5"
+              placeholder="Enter the required qualifications and technical knowledge..."
+              value={formData.requirements}
+              onChange={handleChange}
+              minLength={2}
+              maxLength={15000}
+              required
+            />
+          </div>
+
+          <div className="post-job-field">
+            <label>Job Responsibilities</label>
+
+            <textarea
+              name="responsibilities"
+              rows="5"
+              placeholder="Describe the main duties and responsibilities..."
+              value={formData.responsibilities}
+              onChange={handleChange}
+              maxLength={15000}
+            />
           </div>
 
         </section>
 
-        {/* ACTIONS */}
+        {error && (
+          <div
+            role="alert"
+            style={{
+              padding: '14px 18px',
+              background: '#fef2f2',
+              color: '#b91c1c',
+              border: '1px solid #fecaca',
+              borderRadius: '8px',
+              marginBottom: '16px',
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {/* FORM ACTIONS */}
 
         <div className="post-job-actions">
 
@@ -732,16 +794,24 @@ function PostJob() {
           <button
             type="submit"
             className="post-job-submit-btn"
+            disabled={submitting}
+            style={{
+              opacity: submitting ? 0.6 : 1,
+              cursor: submitting ? 'wait' : 'pointer',
+            }}
           >
-            {isEditMode
-              ? 'Update Job'
-              : 'Publish Job'}
+            {submitting
+              ? 'Saving...'
+              : isEditMode
+                ? 'Update Job'
+                : formData.status === 'draft'
+                  ? 'Save Draft'
+                  : 'Publish Job'}
           </button>
 
         </div>
 
       </form>
-
     </main>
   )
 }

@@ -8,29 +8,49 @@ import {
 } from 'react-router-dom'
 
 const SESSION_KEY = 'hireai_current_user'
-const VALID_ROLES = ['candidate', 'recruiter']
+const TOKEN_KEY = 'hireai_access_token'
+
+const VALID_ROLES = [
+  'candidate',
+  'recruiter',
+]
 
 function getCurrentUser() {
   try {
-    const savedUser =
-      sessionStorage.getItem(SESSION_KEY) ||
-      localStorage.getItem(SESSION_KEY)
+    const storage = sessionStorage.getItem(SESSION_KEY)
+      ? sessionStorage
+      : localStorage
+
+    const savedUser = storage.getItem(SESSION_KEY)
 
     if (!savedUser) return null
 
     const user = JSON.parse(savedUser)
+
+    const role = user?.accountType || user?.role
+
+    const token =
+      user?.access_token ||
+      user?.accessToken ||
+      user?.token ||
+      storage.getItem(TOKEN_KEY)
 
     if (
       !user ||
       typeof user !== 'object' ||
       !user.id ||
       !user.email ||
-      !VALID_ROLES.includes(user.accountType)
+      !VALID_ROLES.includes(role) ||
+      !token
     ) {
       return null
     }
 
-    return user
+    return {
+      ...user,
+      accountType: role,
+    }
+
   } catch (error) {
     console.error('Could not load current user:', error)
     return null
@@ -64,6 +84,11 @@ function Navbar() {
       handleAuthChange
     )
 
+    window.addEventListener(
+      'focus',
+      handleAuthChange
+    )
+
     return () => {
       window.removeEventListener(
         'hireai-auth-change',
@@ -72,6 +97,11 @@ function Navbar() {
 
       window.removeEventListener(
         'storage',
+        handleAuthChange
+      )
+
+      window.removeEventListener(
+        'focus',
         handleAuthChange
       )
     }
@@ -92,6 +122,9 @@ function Navbar() {
     localStorage.removeItem(SESSION_KEY)
     sessionStorage.removeItem(SESSION_KEY)
 
+    localStorage.removeItem(TOKEN_KEY)
+    sessionStorage.removeItem(TOKEN_KEY)
+
     setCurrentUser(null)
 
     window.dispatchEvent(
@@ -106,21 +139,27 @@ function Navbar() {
 
   return (
     <nav className="navbar">
+
       <div className="nav-container">
 
         {/* LOGO */}
+
         <Link to="/" className="logo">
           HireSense
         </Link>
 
         {/* NAVIGATION */}
+
         <div className="nav-links">
 
-          <NavLink to="/" end className={navClass}>
+          <NavLink
+            to="/"
+            end
+            className={navClass}
+          >
             Home
           </NavLink>
 
-          {/* JOBS LINK */}
           <NavLink
             to="/jobs"
             className={navClass}
@@ -135,6 +174,7 @@ function Navbar() {
           </NavLink>
 
           {/* GUEST LINKS */}
+
           {!currentUser && (
             <NavLink
               to="/platform-features"
@@ -145,8 +185,10 @@ function Navbar() {
           )}
 
           {/* CANDIDATE LINKS */}
+
           {role === 'candidate' && (
             <>
+
               <NavLink
                 to="/my-profile"
                 className={navClass}
@@ -160,12 +202,22 @@ function Navbar() {
               >
                 My Applications
               </NavLink>
+
+              <NavLink
+                to="/my-interviews"
+                className={navClass}
+              >
+                My Interviews
+              </NavLink>
+
             </>
           )}
 
           {/* RECRUITER LINKS */}
+
           {role === 'recruiter' && (
             <>
+
               <NavLink
                 to="/post-job"
                 className={navClass}
@@ -193,16 +245,19 @@ function Navbar() {
               >
                 Interviews
               </NavLink>
+
             </>
           )}
 
         </div>
 
         {/* ACCOUNT ACTIONS */}
+
         <div className="nav-actions">
 
           {currentUser ? (
             <>
+
               <span className="hs-nav-greeting">
                 Welcome, {firstName}!
               </span>
@@ -226,9 +281,11 @@ function Navbar() {
               >
                 Logout
               </button>
+
             </>
           ) : (
             <>
+
               <Link
                 to="/login"
                 className="login-btn"
@@ -242,12 +299,14 @@ function Navbar() {
               >
                 Get Started
               </Link>
+
             </>
           )}
 
         </div>
 
       </div>
+
     </nav>
   )
 }

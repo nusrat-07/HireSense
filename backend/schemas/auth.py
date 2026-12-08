@@ -30,11 +30,6 @@ class RegisterRequest(BaseModel):
         max_length=150
     )
 
-    access_code: Optional[str] = Field(
-        default=None,
-        max_length=128
-    )
-
     @field_validator("name")
     @classmethod
     def validate_name(cls, value):
@@ -58,11 +53,6 @@ class RegisterRequest(BaseModel):
             if not self.company_name or not self.company_name.strip():
                 raise ValueError(
                     "Company name is required for recruiters"
-                )
-
-            if not self.access_code or not self.access_code.strip():
-                raise ValueError(
-                    "Recruiter access code is required"
                 )
 
             self.company_name = self.company_name.strip()

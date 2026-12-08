@@ -1,12 +1,10 @@
 
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { registerUser } from '../services/api'
 
-const USERS_KEY = 'hireai_users'
 const SESSION_KEY = 'hireai_current_user'
-
-// Temporary access code for frontend demonstration
-const RECRUITER_ACCESS_CODE = 'HIRESENSE2026'
+const TOKEN_KEY = 'hireai_access_token'
 
 function Register() {
   const navigate = useNavigate()
@@ -18,30 +16,19 @@ function Register() {
     name: '',
     email: '',
     company: '',
-    accessCode: '',
     password: '',
     confirmPassword: '',
   })
 
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const [error, setError] = useState('')
-
-  const [isSubmitting, setIsSubmitting] =
-    useState(false)
-
-  const [showPassword, setShowPassword] =
-    useState(false)
-
-  const [showConfirm, setShowConfirm] =
-    useState(false)
-
-  /* =================================
-     INPUT HANDLER
-  ================================= */
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const handleChange = (e) => {
     const { name, value } = e.target
 
-    setFormData((prev) => ({
+    setFormData(prev => ({
       ...prev,
       [name]: value,
     }))
@@ -49,20 +36,14 @@ function Register() {
     setError('')
   }
 
-  /* =================================
-     ACCOUNT TYPE SELECTION
-  ================================= */
-
   const changeAccountType = (type) => {
+    if (isSubmitting) return
+
     setAccountType(type)
     setError('')
   }
 
-  /* =================================
-     REGISTRATION HANDLER
-  ================================= */
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
 
     if (isSubmitting) return
@@ -78,20 +59,12 @@ function Register() {
       .toLowerCase()
 
     const company = formData.company.trim()
-
     const password = formData.password
 
-    const accessCode =
-      formData.accessCode.trim()
-
-    /* NAME VALIDATION */
-
-    if (name.length < 2) {
-      setError('Please enter your full name.')
+    if (name.length < 2 || name.length > 100) {
+      setError('Please enter a valid full name.')
       return
     }
-
-    /* EMAIL VALIDATION */
 
     const emailPattern =
       /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -101,38 +74,26 @@ function Register() {
       return
     }
 
-    /* ACCOUNT TYPE VALIDATION */
-
-    if (
-      !['candidate', 'recruiter'].includes(
-        accountType
-      )
-    ) {
+    if (!['candidate', 'recruiter'].includes(accountType)) {
       setError('Please select a valid account type.')
       return
     }
 
-    /* RECRUITER VALIDATION */
-
-    if (accountType === 'recruiter') {
-      if (!company) {
-        setError('Please enter your company name.')
-        return
-      }
-
-      if (accessCode !== RECRUITER_ACCESS_CODE) {
-        setError(
-          'Invalid recruiter access code.'
-        )
-        return
-      }
+    if (accountType === 'recruiter' && !company) {
+      setError('Please enter your company name.')
+      return
     }
-
-    /* PASSWORD VALIDATION */
 
     if (password.length < 8) {
       setError(
         'Password must contain at least 8 characters.'
+      )
+      return
+    }
+
+    if (password.length > 128) {
+      setError(
+        'Password must not exceed 128 characters.'
       )
       return
     }
@@ -145,109 +106,111 @@ function Register() {
     setIsSubmitting(true)
 
     try {
-      const saved = JSON.parse(
-        localStorage.getItem(USERS_KEY) || '[]'
-      )
-
-      const users = Array.isArray(saved)
-        ? saved
-        : []
-
-      /* DUPLICATE EMAIL CHECK */
-
-      const existingUser = users.some(
-        (user) =>
-          user?.email?.trim().toLowerCase() ===
-          email
-      )
-
-      if (existingUser) {
-        setError(
-          'An account with this email already exists.'
-        )
-
-        setIsSubmitting(false)
-        return
-      }
-
-      /* CREATE NEW ACCOUNT */
-
-      const firstName = name.split(/\s+/)[0]
-
-      const newUser = {
-        id: Date.now(),
+      const response = await registerUser({
         name,
-        firstName,
         email,
         password,
-        accountType,
-        company:
+        role: accountType,
+
+        company_name:
           accountType === 'recruiter'
             ? company
-            : '',
-        createdAt: new Date().toISOString(),
+            : null,
+      })
+
+      const user = response?.user
+      const token = response?.access_token
+
+      if (
+        !user?.user_id ||
+        !user.name ||
+        !user.email ||
+        !token ||
+        !['candidate', 'recruiter'].includes(user.role)
+      ) {
+        throw new Error(
+          'Invalid account response. Please try signing in.'
+        )
       }
 
-      localStorage.setItem(
-        USERS_KEY,
-        JSON.stringify([...users, newUser])
-      )
-
-      /* CREATE FIRST SESSION */
+      const firstName = user.name
+        .trim()
+        .split(/\s+/)[0]
 
       const currentUser = {
-        id: newUser.id,
-        name: newUser.name,
-        firstName: newUser.firstName,
-        email: newUser.email,
-        accountType: newUser.accountType,
-        company: newUser.company,
+        id: user.user_id,
+        user_id: user.user_id,
+        name: user.name,
+        firstName,
+        email: user.email,
+        accountType: user.role,
+        role: user.role,
+
+        company:
+          user.role === 'recruiter'
+            ? user.company_name || company
+            : '',
+
+        access_token: token,
+
         loggedInAt: new Date().toISOString(),
       }
 
       localStorage.removeItem(SESSION_KEY)
       sessionStorage.removeItem(SESSION_KEY)
 
+      localStorage.removeItem(TOKEN_KEY)
+      sessionStorage.removeItem(TOKEN_KEY)
+
       sessionStorage.setItem(
         SESSION_KEY,
         JSON.stringify(currentUser)
       )
 
-      /* UPDATE NAVBAR */
+      sessionStorage.setItem(
+        TOKEN_KEY,
+        token
+      )
 
       window.dispatchEvent(
         new Event('hireai-auth-change')
       )
 
-      /* ROLE-BASED DASHBOARD */
-
       const dashboardPath =
-        accountType === 'recruiter'
+        user.role === 'recruiter'
           ? '/recruiter-dashboard'
           : '/candidate-dashboard'
 
       navigate(dashboardPath, {
         replace: true,
+
         state: {
           registrationSuccess: true,
+
           welcomeMessage:
             `Welcome to HireSense, ${firstName}!`,
         },
       })
+
     } catch (err) {
-      console.error('Registration error:', err)
-
-      setError(
-        'Unable to complete registration. Please try again.'
-      )
-
+      if (err.status === 409) {
+        setError(
+          'An account with this email already exists.'
+        )
+      } else if (err.status === 503) {
+        setError(
+          'Registration service is temporarily unavailable.'
+        )
+      } else {
+        setError(
+          err.message ||
+          'Unable to complete registration. Please try again.'
+        )
+      }
+    } finally {
       setIsSubmitting(false)
     }
   }
-
-  /* =================================
-     REGISTRATION PAGE
-  ================================= */
 
   return (
     <main className="hs-register-page">
@@ -348,6 +311,7 @@ function Register() {
               onClick={() =>
                 changeAccountType('candidate')
               }
+              disabled={isSubmitting}
             >
               Candidate
             </button>
@@ -365,13 +329,12 @@ function Register() {
               onClick={() =>
                 changeAccountType('recruiter')
               }
+              disabled={isSubmitting}
             >
               Recruiter
             </button>
 
           </div>
-
-          {/* ERROR MESSAGE */}
 
           {error && (
             <div
@@ -389,8 +352,6 @@ function Register() {
             onSubmit={handleSubmit}
           >
 
-            {/* FULL NAME */}
-
             <div className="hs-register-field">
 
               <label htmlFor="hs-name">
@@ -405,12 +366,12 @@ function Register() {
                 value={formData.name}
                 onChange={handleChange}
                 autoComplete="name"
+                maxLength={100}
+                disabled={isSubmitting}
                 required
               />
 
             </div>
-
-            {/* EMAIL */}
 
             <div className="hs-register-field">
 
@@ -426,60 +387,38 @@ function Register() {
                 value={formData.email}
                 onChange={handleChange}
                 autoComplete="email"
+                maxLength={255}
+                disabled={isSubmitting}
                 required
               />
 
             </div>
 
-            {/* RECRUITER INFORMATION */}
+            {/* RECRUITER COMPANY */}
 
             {accountType === 'recruiter' && (
-              <>
 
-                <div className="hs-register-field">
+              <div className="hs-register-field">
 
-                  <label htmlFor="hs-company">
-                    Company name
-                  </label>
+                <label htmlFor="hs-company">
+                  Company name
+                </label>
 
-                  <input
-                    id="hs-company"
-                    name="company"
-                    type="text"
-                    placeholder="Enter your company name"
-                    value={formData.company}
-                    onChange={handleChange}
-                    autoComplete="organization"
-                    required
-                  />
+                <input
+                  id="hs-company"
+                  name="company"
+                  type="text"
+                  placeholder="Enter your company name"
+                  value={formData.company}
+                  onChange={handleChange}
+                  autoComplete="organization"
+                  maxLength={150}
+                  disabled={isSubmitting}
+                  required
+                />
 
-                </div>
+              </div>
 
-                <div className="hs-register-field">
-
-                  <label htmlFor="hs-access-code">
-                    Recruiter access code
-                  </label>
-
-                  <input
-                    id="hs-access-code"
-                    name="accessCode"
-                    type="password"
-                    placeholder="Enter your access code"
-                    value={formData.accessCode}
-                    onChange={handleChange}
-                    autoComplete="off"
-                    required
-                  />
-
-                  <small>
-                    A recruiter access code is required
-                    to create a recruiter account.
-                  </small>
-
-                </div>
-
-              </>
             )}
 
             {/* PASSWORD */}
@@ -505,13 +444,15 @@ function Register() {
                   onChange={handleChange}
                   autoComplete="new-password"
                   minLength={8}
+                  maxLength={128}
+                  disabled={isSubmitting}
                   required
                 />
 
                 <button
                   type="button"
                   onClick={() =>
-                    setShowPassword((v) => !v)
+                    setShowPassword(v => !v)
                   }
                   aria-label={
                     showPassword
@@ -549,13 +490,15 @@ function Register() {
                   onChange={handleChange}
                   autoComplete="new-password"
                   minLength={8}
+                  maxLength={128}
+                  disabled={isSubmitting}
                   required
                 />
 
                 <button
                   type="button"
                   onClick={() =>
-                    setShowConfirm((v) => !v)
+                    setShowConfirm(v => !v)
                   }
                   aria-label={
                     showConfirm
@@ -570,8 +513,6 @@ function Register() {
 
             </div>
 
-            {/* CREATE ACCOUNT */}
-
             <button
               className="hs-register-submit"
               type="submit"
@@ -583,8 +524,6 @@ function Register() {
             </button>
 
           </form>
-
-          {/* EXISTING ACCOUNT */}
 
           <div className="hs-register-divider">
             <span>ALREADY A MEMBER?</span>

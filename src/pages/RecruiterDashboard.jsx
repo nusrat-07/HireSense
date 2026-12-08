@@ -1,73 +1,58 @@
 
-import { useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { apiRequest } from '../services/api'
 
-/* =================================
-   STORAGE CONFIGURATION
-================================= */
-
-const STORAGE_KEYS = {
-  session: 'hireai_current_user',
-  jobs: 'hireai_jobs',
-  applications: 'hireai_applications',
-  interviews: 'hireai_interviews',
-}
-
-function readArray(key) {
+function getSession() {
   try {
-    const saved = JSON.parse(
-      localStorage.getItem(key) || '[]'
+    const storage = sessionStorage.getItem('hireai_current_user')
+      ? sessionStorage
+      : localStorage
+
+    const user = JSON.parse(
+      storage.getItem('hireai_current_user') || 'null'
     )
 
-    return Array.isArray(saved)
-      ? saved.filter(Boolean)
-      : []
-  } catch {
-    return []
-  }
-}
+    const token =
+      user?.access_token ||
+      user?.accessToken ||
+      user?.token ||
+      storage.getItem('hireai_access_token')
 
-function readUser() {
-  try {
-    const saved =
-      sessionStorage.getItem(STORAGE_KEYS.session) ||
-      localStorage.getItem(STORAGE_KEYS.session)
+    if (!user || !token ||
+      (user.role || user.accountType) !== 'recruiter') {
+      return null
+    }
 
-    return saved ? JSON.parse(saved) : null
+    return { user, token }
+
   } catch {
     return null
   }
 }
 
-function normalize(value) {
-  return String(value ?? '')
-    .trim()
-    .toLowerCase()
+const STATUS = {
+  applied: 'New',
+  under_review: 'Under Review',
+  shortlisted: 'Shortlisted',
+  interview_scheduled: 'Interview Scheduled',
+  selected: 'Selected',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
 }
-
-function sameId(first, second) {
-  return (
-    first != null &&
-    second != null &&
-    String(first) !== '' &&
-    String(first) === String(second)
-  )
-}
-
-/* =================================
-   RECRUITER DASHBOARD
-================================= */
 
 function RecruiterDashboard() {
   const location = useLocation()
 
-  const currentUser = useMemo(
-    readUser,
-    [location.key]
-  )
+  const [session] = useState(getSession)
+  const [jobs, setJobs] = useState([])
+  const [applications, setApplications] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [reload, setReload] = useState(0)
 
   const firstName =
-    currentUser?.name?.trim().split(/\s+/)[0] ||
+    session?.user?.name?.trim().split(/\s+/)[0] ||
     'Recruiter'
 
   const welcomeMessage =
@@ -75,252 +60,124 @@ function RecruiterDashboard() {
       ? `Welcome to HireSense, ${firstName}!`
       : `Welcome, ${firstName}!`
 
-  /* =================================
-     RECRUITER'S OWN JOBS
-  ================================= */
+  useEffect(() => {
+    let cancelled = false
 
-  const allJobs = useMemo(() => {
-    if (!currentUser?.id) return []
+    async function loadDashboard() {
+      setLoading(true)
+      setError('')
 
-    return readArray(STORAGE_KEYS.jobs).filter(
-      (job) => {
-        const ownerId =
-          job.recruiterId ??
-          job.createdBy ??
-          job.userId
+      try {
+        if (!session) {
+          throw new Error('Please sign in as a recruiter.')
+        }
 
-        return sameId(
-          ownerId,
-          currentUser.id
-        )
+        const [jobData, applicationData] = await Promise.all([
+          apiRequest('/jobs/my-jobs', {
+            token: session.token,
+          }),
+
+          apiRequest('/applications/recruiter', {
+            token: session.token,
+          }),
+        ])
+
+        if (
+          !Array.isArray(jobData) ||
+          !Array.isArray(applicationData)
+        ) {
+          throw new Error('Invalid dashboard response.')
+        }
+
+        if (!cancelled) {
+          setJobs(jobData)
+          setApplications(applicationData)
+        }
+
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message)
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
       }
-    )
-  }, [currentUser])
+    }
 
-  const activeJobs = allJobs.filter(
-    (job) => normalize(job.status) === 'active'
+    loadDashboard()
+
+    return () => {
+      cancelled = true
+    }
+  }, [session, reload])
+
+  const activeJobs = jobs.filter(job => job.status === 'active')
+
+  const closedJobs = jobs.filter(job => job.status === 'closed')
+
+  const countStatus = status =>
+    applications.filter(app => app.status === status).length
+
+  const shortlisted = countStatus('shortlisted')
+
+  const interviewApplications =
+    countStatus('interview_scheduled')
+
+  const reviewCount =
+    countStatus('applied') + countStatus('under_review')
+
+  const matchedApplications = applications.filter(
+    app => app.match_score != null
   )
 
-  const closedJobs = allJobs.filter(
-    (job) => normalize(job.status) === 'closed'
-  )
-
-  /* =================================
-     APPLICATION DATA
-  ================================= */
-
-  const applications = useMemo(() => {
-    return readArray(
-      STORAGE_KEYS.applications
-    ).filter(
-      (application) =>
-        allJobs.some(
-          (job) =>
-            sameId(
-              job.id,
-              application.jobId
-            ) &&
-            (
-              !application.source ||
-              application.source === 'recruiter'
-            )
-        )
-    )
-  }, [allJobs])
-
-  const shortlisted = applications.filter(
-    (application) =>
-      normalize(application.status) ===
-      'shortlisted'
-  )
-
-  const applicationsToReview =
-    applications.filter(
-      (application) =>
-        [
-          '',
-          'new',
-          'applied',
-          'review',
-          'under review',
-        ].includes(
-          normalize(application.status)
-        )
-    )
-
-  const selected = applications.filter(
-    (application) =>
-      ['selected', 'hired'].includes(
-        normalize(application.status)
-      )
-  )
-
-  const rejected = applications.filter(
-    (application) =>
-      normalize(application.status) ===
-      'rejected'
-  )
-
-  /* =================================
-     INTERVIEW DATA
-  ================================= */
-
-  const interviews = useMemo(() => {
-    if (!currentUser?.id) return []
-
-    return readArray(
-      STORAGE_KEYS.interviews
-    ).filter((interview) => {
-      const ownerId =
-        interview.recruiterId ??
-        interview.createdBy
-
-      if (ownerId != null) {
-        return sameId(
-          ownerId,
-          currentUser.id
-        )
-      }
-
-      const belongsToJob = allJobs.some(
-        (job) =>
-          sameId(job.id, interview.jobId)
-      )
-
-      const belongsToApplication =
-        applications.some(
-          (application) =>
-            sameId(
-              application.id,
-              interview.applicationId
-            )
-        )
-
-      return (
-        belongsToJob ||
-        belongsToApplication
-      )
-    })
-  }, [currentUser, allJobs, applications])
-
-  const scheduledInterviews =
-    interviews.filter(
-      (interview) =>
-        normalize(interview.status) ===
-        'scheduled'
-    )
-
-  const completedInterviews =
-    interviews.filter(
-      (interview) =>
-        normalize(interview.status) ===
-        'completed'
-    )
-
-  const cancelledInterviews =
-    interviews.filter(
-      (interview) =>
-        ['cancelled', 'canceled'].includes(
-          normalize(interview.status)
-        )
-    )
-
-  /* =================================
-     RECENT APPLICATIONS
-  ================================= */
+  const averageMatch = matchedApplications.length
+    ? matchedApplications.reduce(
+        (sum, app) => sum + Number(app.match_score),
+        0
+      ) / matchedApplications.length
+    : null
 
   const recentApplications = [...applications]
-    .sort(
-      (a, b) =>
-        new Date(b.appliedAt || 0) -
-        new Date(a.appliedAt || 0)
+    .sort((a, b) =>
+      new Date(b.applied_at || 0) -
+      new Date(a.applied_at || 0)
     )
     .slice(0, 3)
 
-  /* =================================
-     JOB-SPECIFIC STATISTICS
-  ================================= */
-
-  const getJobApplications = (jobId) =>
-    applications.filter(
-      (application) =>
-        sameId(application.jobId, jobId)
+  const getJobApplications = jobId =>
+    applications.filter(app =>
+      String(app.job_id) === String(jobId)
     )
 
-  const getJobShortlisted = (jobId) =>
-    getJobApplications(jobId).filter(
-      (application) =>
-        normalize(application.status) ===
-        'shortlisted'
-    ).length
-
-  /* =================================
-     QUICK ACTIONS
-  ================================= */
-
   const quickActions = [
-    {
-      path: '/post-job',
-      title: 'Post a New Job',
-      description:
-        'Create a new job opportunity',
-    },
-    {
-      path: '/manage-jobs',
-      title: 'Manage Jobs',
-      description:
-        'Edit, close or manage job posts',
-    },
-    {
-      path: '/review-applicants',
-      title: 'Review Applicants',
-      description:
-        'Review applications for your jobs',
-    },
-    {
-      path: '/schedule-interview',
-      title: 'Schedule Interview',
-      description:
-        'Schedule a candidate interview',
-    },
-    {
-      path: '/interviews',
-      title: 'View Interviews',
-      description:
-        `${scheduledInterviews.length} scheduled • ${completedInterviews.length} completed`,
-    },
+    ['/post-job', 'Post a New Job', 'Create a new job opportunity'],
+    ['/manage-jobs', 'Manage Jobs', 'Edit and manage job posts'],
+    ['/review-applicants', 'Review Applicants', 'Review candidate applications'],
+    ['/schedule-interview', 'Schedule Interview', 'Schedule candidate interviews'],
+    ['/interviews', 'View Interviews', 'Manage interview schedules'],
   ]
-
-  /* =================================
-     DASHBOARD INTERFACE
-  ================================= */
 
   return (
     <main className="recruiter-dashboard">
 
-      {/* DASHBOARD HEADER */}
-
       <div className="dashboard-header">
 
         <div>
-
-          <span className="section-label">
-            Recruiter Dashboard
-          </span>
+          <span className="section-label">Recruiter Dashboard</span>
 
           <h1>{welcomeMessage}</h1>
 
           <p>
-            Manage your job posts, review applicants
+            Manage job posts, review applicants
             and organize your recruitment workflow.
           </p>
 
-          {currentUser?.company && (
+          {session?.user?.company && (
             <p className="dashboard-muted">
-              {currentUser.company}
+              {session.user.company}
             </p>
           )}
-
         </div>
 
         <Link
@@ -332,297 +189,188 @@ function RecruiterDashboard() {
 
       </div>
 
-      {/* ACCESS DENIED MESSAGE */}
-
       {location.state?.accessDenied && (
-        <div
-          role="alert"
-          style={{
-            padding: '14px 18px',
-            marginBottom: '20px',
-            border: '1px solid #fca5a5',
-            borderRadius: '10px',
-            color: '#dc2626',
-          }}
-        >
-          You do not have permission to access
-          that page.
-        </div>
+        <p role="alert" style={{ color: '#dc2626' }}>
+          You do not have permission to access that page.
+        </p>
       )}
 
-      {/* DASHBOARD STATISTICS */}
+      {loading ? (
+        <section className="dashboard-panel">
+          <h2>Loading dashboard...</h2>
+          <p>Retrieving recruitment information.</p>
+        </section>
+      ) : error ? (
+        <section className="dashboard-panel">
+          <h2>Dashboard unavailable</h2>
+          <p role="alert">{error}</p>
 
-      <section className="dashboard-stats">
-
-        <Link
-          to="/manage-jobs"
-          className="dashboard-stat-card dashboard-stat-link"
-        >
-
-          <span>Active Jobs</span>
-
-          <h2>{activeJobs.length}</h2>
-
-          <p>Currently hiring →</p>
-
-        </Link>
-
-        <Link
-          to="/review-applicants"
-          className="dashboard-stat-card dashboard-stat-link"
-        >
-
-          <span>Total Applicants</span>
-
-          <h2>{applications.length}</h2>
-
-          <p>Applications across your job posts →</p>
-
-        </Link>
-
-        <div className="dashboard-stat-card">
-
-          <span>Shortlisted</span>
-
-          <h2>{shortlisted.length}</h2>
-
-          <p>Shortlisted applications</p>
-
-        </div>
-
-        <Link
-          to="/interviews"
-          className="dashboard-stat-card dashboard-stat-link"
-        >
-
-          <span>Scheduled Interviews</span>
-
-          <h2>{scheduledInterviews.length}</h2>
-
-          <p>
-            {interviews.length} total interviews →
-          </p>
-
-        </Link>
-
-      </section>
-
-      {/* MAIN DASHBOARD GRID */}
-
-      <section className="dashboard-grid">
-
-        {/* HIRING OVERVIEW */}
-
-        <div className="dashboard-panel">
-
-          <div className="dashboard-panel-header">
-
-            <div>
-
-              <span className="section-label">
-                Recruitment
-              </span>
-
-              <h2>Hiring Overview</h2>
-
-            </div>
-
-          </div>
-
-          <p className="dashboard-muted">
-            {activeJobs.length > 0
-              ? 'Manage your active job listings and track candidate applications from one place.'
-              : 'You currently have no active job posts. Create a new listing to start receiving applications.'}
-          </p>
-
-          <div className="profile-checklist">
-
-            {[
-              ['Total Job Posts', allJobs.length],
-              ['Active Jobs', activeJobs.length],
-              ['Closed Jobs', closedJobs.length],
-              [
-                'Applications to Review',
-                applicationsToReview.length,
-              ],
-              [
-                'Shortlisted',
-                shortlisted.length,
-              ],
-              [
-                'Selected',
-                selected.length,
-              ],
-              [
-                'Rejected',
-                rejected.length,
-              ],
-            ].map(([label, value]) => (
-
-              <div key={label}>
-
-                <span>{label}</span>
-
-                <strong>{value}</strong>
-
-              </div>
-
-            ))}
-
-          </div>
+          <button
+            className="dashboard-secondary-btn"
+            onClick={() => setReload(value => value + 1)}
+          >
+            Try Again
+          </button>
 
           <Link
-            to="/manage-jobs"
+            to="/login"
             className="dashboard-secondary-btn"
           >
-            Manage Jobs
+            Sign in again
           </Link>
+        </section>
+      ) : (
+        <>
 
-        </div>
+          <section className="dashboard-stats">
 
-        {/* QUICK ACTIONS */}
-
-        <div className="dashboard-panel">
-
-          <div className="dashboard-panel-header">
-
-            <div>
-
-              <span className="section-label">
-                Quick Actions
-              </span>
-
-              <h2>Recruitment Tools</h2>
-
-            </div>
-
-          </div>
-
-          <div className="recruiter-quick-actions">
-
-            {quickActions.map((action) => (
+            {[
+              ['Active Jobs', activeJobs.length, '/manage-jobs', 'Jobs with active status'],
+              ['Total Applicants', applications.length, '/review-applicants', 'Applications across your jobs'],
+              ['Shortlisted', shortlisted, '/review-applicants', 'Shortlisted applications'],
+              ['Interview Stage', interviewApplications, '/interviews', 'Applications at interview stage'],
+            ].map(([label, value, path, description]) => (
 
               <Link
-                key={action.path}
-                to={action.path}
-                className="recruiter-action-item"
+                key={label}
+                to={path}
+                className="dashboard-stat-card dashboard-stat-link"
               >
-
-                <div>
-
-                  <strong>
-                    {action.title}
-                  </strong>
-
-                  <span>
-                    {action.description}
-                  </span>
-
-                </div>
-
-                <span aria-hidden="true">
-                  →
-                </span>
-
+                <span>{label}</span>
+                <h2>{value}</h2>
+                <p>{description}</p>
               </Link>
 
             ))}
 
-          </div>
+          </section>
 
-        </div>
+          <section className="dashboard-grid">
 
-      </section>
+            <div className="dashboard-panel">
 
-      {/* RECENT APPLICANTS */}
+              <div className="dashboard-panel-header">
+                <div>
+                  <span className="section-label">Recruitment</span>
+                  <h2>Hiring Overview</h2>
+                </div>
+              </div>
 
-      <section className="dashboard-section">
+              <p className="dashboard-muted">
+                Track your recruitment progress.
+              </p>
 
-        <div className="dashboard-section-heading">
+              <div className="profile-checklist">
 
-          <div>
+                {[
+                  ['Total Job Posts', jobs.length],
+                  ['Active Jobs', activeJobs.length],
+                  ['Closed Jobs', closedJobs.length],
+                  ['Applications to Review', reviewCount],
+                  ['Shortlisted', shortlisted],
+                  ['Interview Stage', interviewApplications],
+                  ['Selected', countStatus('selected')],
+                  ['Rejected', countStatus('rejected')],
+                  ['Withdrawn', countStatus('withdrawn')],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value}</strong>
+                  </div>
+                ))}
 
-            <span className="section-label">
-              Applications
-            </span>
+              </div>
 
-            <h2>Recent Applicants</h2>
+              <Link
+                to="/manage-jobs"
+                className="dashboard-secondary-btn"
+              >
+                Manage Jobs
+              </Link>
 
-          </div>
+            </div>
 
-          <Link
-            to="/review-applicants"
-            className="dashboard-text-btn"
-          >
-            View All Applicants
-          </Link>
+            <div className="dashboard-panel">
 
-        </div>
+              <div className="dashboard-panel-header">
+                <div>
+                  <span className="section-label">Quick Actions</span>
+                  <h2>Recruitment Tools</h2>
+                </div>
+              </div>
 
-        {recentApplications.length > 0 ? (
+              <div className="recruiter-quick-actions">
 
-          <div className="recruiter-candidate-grid">
+                {quickActions.map(([path, title, description]) => (
+                  <Link
+                    key={path}
+                    to={path}
+                    className="recruiter-action-item"
+                  >
+                    <div>
+                      <strong>{title}</strong>
+                      <span>{description}</span>
+                    </div>
+                    <span aria-hidden="true">→</span>
+                  </Link>
+                ))}
 
-            {recentApplications.map(
-              (application) => {
+              </div>
 
-                const candidateName =
-                  application.name ||
-                  application.fullName ||
-                  application.candidateName ||
-                  application.email ||
-                  'Applicant'
+            </div>
 
-                const status =
-                  application.status || 'New'
+          </section>
 
-                const job = allJobs.find(
-                  (item) =>
-                    sameId(
-                      item.id,
-                      application.jobId
-                    )
-                )
+          <section className="dashboard-section">
 
-                return (
+            <div className="dashboard-section-heading">
 
+              <div>
+                <span className="section-label">Applications</span>
+                <h2>Recent Applicants</h2>
+              </div>
+
+              <Link
+                to="/review-applicants"
+                className="dashboard-text-btn"
+              >
+                View All Applicants
+              </Link>
+
+            </div>
+
+            {recentApplications.length ? (
+
+              <div className="recruiter-candidate-grid">
+
+                {recentApplications.map(app => (
                   <div
                     className="recruiter-candidate-card"
-                    key={application.id}
+                    key={app.application_id}
                   >
 
                     <div className="candidate-avatar">
-
-                      {String(candidateName)
-                        .charAt(0)
-                        .toUpperCase()}
-
+                      {(app.candidate_name || '?').charAt(0).toUpperCase()}
                     </div>
 
-                    <h3>{candidateName}</h3>
+                    <h3>{app.candidate_name}</h3>
+                    <p>{app.job_title}</p>
+                    <span>{app.candidate_email}</span>
 
-                    <p>
-                      {application.jobTitle ||
-                        job?.title ||
-                        'Job Applicant'}
+                    <p style={{ marginTop: '12px', color: '#2563eb' }}>
+                      AI Match: {app.match_score == null
+                        ? 'Not calculated'
+                        : `${Number(app.match_score).toFixed(1)}%`}
                     </p>
-
-                    <span>
-                      {application.email || ''}
-                    </span>
 
                     <div className="candidate-card-bottom">
 
-                      <span
-                        className={`candidate-status ${normalize(
-                          status
-                        ).replace(/\s+/g, '-')}`}
-                      >
-                        {status}
+                      <span className={`candidate-status ${app.status.replaceAll('_', '-')}`}>
+                        {STATUS[app.status] || app.status}
                       </span>
 
                       <Link
-                        to="/review-applicants"
+                        to={`/review-applicants?job=${app.job_id}`}
                         className="candidate-profile-link"
                       >
                         Review Application
@@ -631,243 +379,195 @@ function RecruiterDashboard() {
                     </div>
 
                   </div>
-
-                )
-              }
-            )}
-
-          </div>
-
-        ) : (
-
-          <div className="no-applicants">
-
-            <h3>No applicants yet</h3>
-
-            <p>
-              Candidates who apply for your job
-              posts will appear here.
-            </p>
-
-            <Link
-              to="/manage-jobs"
-              className="dashboard-secondary-btn"
-            >
-              Manage Job Posts
-            </Link>
-
-          </div>
-
-        )}
-
-      </section>
-
-      {/* AI CV SCREENING */}
-
-      <section className="dashboard-section">
-
-        <div className="dashboard-section-heading">
-
-          <div>
-
-            <span className="section-label">
-              AI Recruitment
-            </span>
-
-            <h2>AI Candidate Screening</h2>
-
-          </div>
-
-        </div>
-
-        <div className="dashboard-panel">
-
-          <h3>AI screening is not available yet</h3>
-
-          <p className="dashboard-muted">
-            The AI screening service will analyze
-            candidate CVs, compare qualifications
-            with job requirements and provide
-            explainable matching results after
-            integration.
-          </p>
-
-          <Link
-            to="/review-applicants"
-            className="dashboard-secondary-btn"
-          >
-            Review Applicants Manually
-          </Link>
-
-        </div>
-
-      </section>
-
-      {/* INTERVIEW OVERVIEW */}
-
-      <section className="dashboard-section">
-
-        <div className="dashboard-section-heading">
-
-          <div>
-
-            <span className="section-label">
-              Hiring Workflow
-            </span>
-
-            <h2>Interview Overview</h2>
-
-          </div>
-
-          <Link
-            to="/interviews"
-            className="dashboard-text-btn"
-          >
-            View All Interviews
-          </Link>
-
-        </div>
-
-        <div className="dashboard-panel">
-
-          <div className="profile-checklist">
-
-            {[
-              [
-                'Total Interviews',
-                interviews.length,
-              ],
-              [
-                'Scheduled',
-                scheduledInterviews.length,
-              ],
-              [
-                'Completed',
-                completedInterviews.length,
-              ],
-              [
-                'Cancelled',
-                cancelledInterviews.length,
-              ],
-            ].map(([label, value]) => (
-
-              <div key={label}>
-
-                <span>{label}</span>
-
-                <strong>{value}</strong>
+                ))}
 
               </div>
 
-            ))}
+            ) : (
+              <div className="no-applicants">
+                <h3>No applicants yet</h3>
+                <p>Candidate applications will appear here.</p>
+              </div>
+            )}
 
-          </div>
+          </section>
 
-          <Link
-            to="/schedule-interview"
-            className="dashboard-secondary-btn"
-          >
-            Schedule Interview
-          </Link>
+          <section className="dashboard-section">
 
-        </div>
+            <div className="dashboard-section-heading">
+              <div>
+                <span className="section-label">AI Recruitment</span>
+                <h2>AI Candidate Screening</h2>
+              </div>
+            </div>
 
-      </section>
+            <div className="dashboard-panel">
 
-      {/* ACTIVE JOB POSTS */}
+              <h3>AI Matching & Skill Gap Analysis</h3>
 
-      <section className="dashboard-section">
+              <p className="dashboard-muted">
+                Compare candidate CVs with job requirements
+                using TF-IDF similarity and required skill matching.
+              </p>
 
-        <div className="dashboard-section-heading">
+              <div className="profile-checklist">
 
-          <div>
+                {[
+                  ['Total Applications', applications.length],
+                  ['Analyzed Applications', matchedApplications.length],
+                  ['Awaiting Analysis', applications.length - matchedApplications.length],
+                  ['Average Match Score', averageMatch == null
+                    ? 'Not available'
+                    : `${averageMatch.toFixed(1)}%`],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value}</strong>
+                  </div>
+                ))}
 
-            <span className="section-label">
-              Job Management
-            </span>
+              </div>
 
-            <h2>Active Job Posts</h2>
+              <p className="dashboard-muted">
+                Matching scores support recruiter review.
+                Final hiring decisions remain with recruiters.
+              </p>
 
-          </div>
-
-          <Link
-            to="/manage-jobs"
-            className="dashboard-text-btn"
-          >
-            Manage All Jobs
-          </Link>
-
-        </div>
-
-        {activeJobs.length > 0 ? (
-
-          <div className="application-table">
-
-            <div className="recruiter-job-table-header">
-
-              <span>Job Position</span>
-
-              <span>Applicants</span>
-
-              <span>Shortlisted</span>
-
-              <span>Status</span>
+              <Link
+                to="/review-applicants"
+                className="dashboard-primary-btn"
+              >
+                Review AI Matching
+              </Link>
 
             </div>
 
-            {activeJobs.map((job) => (
+          </section>
 
-              <div
-                className="recruiter-job-row"
-                key={job.id}
+          <section className="dashboard-section">
+
+            <div className="dashboard-section-heading">
+              <div>
+                <span className="section-label">Hiring Workflow</span>
+                <h2>Interview Overview</h2>
+              </div>
+
+              <Link
+                to="/interviews"
+                className="dashboard-text-btn"
               >
+                View All Interviews
+              </Link>
+            </div>
 
-                <strong>
-                  {job.title}
-                </strong>
+            <div className="dashboard-panel">
 
-                <span>
-                  {getJobApplications(job.id).length}
-                </span>
+              <div className="profile-checklist">
 
-                <span>
-                  {getJobShortlisted(job.id)}
-                </span>
+                <div>
+                  <span>Applications at Interview Stage</span>
+                  <strong>{interviewApplications}</strong>
+                </div>
 
-                <span className="job-active-status">
-                  {job.status}
-                </span>
+                <div>
+                  <span>Shortlisted Applications</span>
+                  <strong>{shortlisted}</strong>
+                </div>
 
               </div>
 
-            ))}
+              <p className="dashboard-muted">
+                Open the interview management page
+                to manage individual interview schedules.
+              </p>
 
-          </div>
+              <Link
+                to="/schedule-interview"
+                className="dashboard-secondary-btn"
+              >
+                Schedule Interview
+              </Link>
 
-        ) : (
+            </div>
 
-          <div className="manage-jobs-empty">
+          </section>
 
-            <h3>No active jobs</h3>
+          <section className="dashboard-section">
 
-            <p>
-              You don't currently have any active
-              job listings. Post a new job to
-              start receiving applications.
-            </p>
+            <div className="dashboard-section-heading">
+              <div>
+                <span className="section-label">Job Management</span>
+                <h2>Active Job Posts</h2>
+              </div>
 
-            <Link
-              to="/post-job"
-              className="dashboard-primary-btn"
-            >
-              + Post a Job
-            </Link>
+              <Link
+                to="/manage-jobs"
+                className="dashboard-text-btn"
+              >
+                Manage All Jobs
+              </Link>
+            </div>
 
-          </div>
+            {activeJobs.length ? (
 
-        )}
+              <div className="application-table">
 
-      </section>
+                <div className="recruiter-job-table-header">
+                  <span>Job Position</span>
+                  <span>Applicants</span>
+                  <span>Shortlisted</span>
+                  <span>Status</span>
+                </div>
+
+                {activeJobs.map(job => {
+
+                  const jobApplications =
+                    getJobApplications(job.job_id)
+
+                  return (
+                    <div
+                      className="recruiter-job-row"
+                      key={job.job_id}
+                    >
+
+                      <Link to={`/review-applicants?job=${job.job_id}`}>
+                        <strong>{job.job_title}</strong>
+                      </Link>
+
+                      <span>{jobApplications.length}</span>
+
+                      <span>
+                        {jobApplications.filter(
+                          app => app.status === 'shortlisted'
+                        ).length}
+                      </span>
+
+                      <span className="job-active-status">
+                        Active
+                      </span>
+
+                    </div>
+                  )
+                })}
+
+              </div>
+
+            ) : (
+              <div className="manage-jobs-empty">
+                <h3>No active jobs</h3>
+                <Link
+                  to="/post-job"
+                  className="dashboard-primary-btn"
+                >
+                  + Post a Job
+                </Link>
+              </div>
+            )}
+
+          </section>
+
+        </>
+      )}
 
     </main>
   )

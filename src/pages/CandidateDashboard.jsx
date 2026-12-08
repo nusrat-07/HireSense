@@ -1,88 +1,38 @@
 
-import { useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
-/* =================================
-   STORAGE CONFIGURATION
-================================= */
-
-const STORAGE_KEYS = {
-  session: 'hireai_current_user',
-  applications: 'hireai_applications',
-  profiles: 'hireai_candidate_profiles',
-  jobs: 'hireai_jobs',
-}
-
-function readArray(key) {
-  try {
-    const value = JSON.parse(
-      localStorage.getItem(key) || '[]'
-    )
-
-    return Array.isArray(value) ? value : []
-  } catch {
-    return []
-  }
-}
-
-function readUser() {
-  try {
-    const value =
-      sessionStorage.getItem(STORAGE_KEYS.session) ||
-      localStorage.getItem(STORAGE_KEYS.session)
-
-    return value ? JSON.parse(value) : null
-  } catch {
-    return null
-  }
-}
+import {
+  candidateApi,
+  getCandidateSession,
+  formatStatus,
+  formatDate,
+} from '../services/candidateApi'
 
 function hasValue(value) {
   if (Array.isArray(value)) {
-    return value.some(
-      (item) => String(item ?? '').trim() !== ''
-    )
+    return value.length > 0
   }
 
   return String(value ?? '').trim() !== ''
 }
 
-function normalizeStatus(status) {
-  return String(status || 'New')
-    .trim()
-    .toLowerCase()
-}
-
-function formatDate(value) {
-  if (!value) return 'Unknown date'
-
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return 'Unknown date'
-  }
-
-  return date.toLocaleDateString('en-US', {
-    month: 'short',
-    day: '2-digit',
-    year: 'numeric',
-  })
-}
-
-/* =================================
-   CANDIDATE DASHBOARD
-================================= */
-
 function CandidateDashboard() {
   const location = useLocation()
+  const { user } = getCandidateSession()
 
-  const currentUser = useMemo(
-    readUser,
-    [location.key]
-  )
+  const [profile, setProfile] = useState(null)
+  const [applications, setApplications] = useState([])
+  const [jobs, setJobs] = useState([])
+  const [cvs, setCvs] = useState([])
+  const [interviews, setInterviews] = useState([])
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [withdrawing, setWithdrawing] = useState(null)
 
   const firstName =
-    currentUser?.name?.trim().split(/\s+/)[0] ||
+    user?.name?.trim().split(/\s+/)[0] ||
     'Candidate'
 
   const welcomeMessage =
@@ -90,71 +40,123 @@ function CandidateDashboard() {
       ? `Welcome to HireSense, ${firstName}!`
       : `Welcome, ${firstName}!`
 
-  /* =================================
-     CANDIDATE APPLICATIONS
-  ================================= */
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = controller.signal
 
-  const applications = useMemo(() => {
-    const email = currentUser?.email
-      ?.trim()
-      .toLowerCase()
+    async function loadDashboard() {
+      setLoading(true)
+      setError('')
 
-    if (!email) return []
+      try {
+        const [
+          profileData,
+          applicationData,
+          jobData,
+          cvData,
+          interviewData,
+        ] = await Promise.all([
+          candidateApi(
+            '/api/candidate/profile',
+            { signal }
+          ),
 
-    return readArray(
-      STORAGE_KEYS.applications
-    ).filter(
-      (application) =>
-        application &&
-        String(application.email || '')
-          .trim()
-          .toLowerCase() === email
+          candidateApi(
+            '/api/applications/my-applications',
+            { signal }
+          ),
+
+          candidateApi(
+            '/api/jobs',
+            { signal }
+          ),
+
+          candidateApi(
+            '/api/cv/my-cvs',
+            { signal }
+          ),
+
+          candidateApi(
+            '/api/interviews/my-interviews',
+            { signal }
+          ),
+        ])
+
+        if (signal.aborted) return
+
+        setProfile(profileData)
+        setApplications(applicationData)
+        setJobs(jobData)
+        setCvs(cvData)
+        setInterviews(interviewData)
+
+      } catch (err) {
+        if (!signal.aborted) {
+          setError(err.message)
+        }
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false)
+        }
+      }
+    }
+
+    loadDashboard()
+
+    return () => controller.abort()
+
+  }, [location.key])
+
+  async function withdrawApplication(applicationId) {
+    const confirmed = window.confirm(
+      'Are you sure you want to withdraw this application?'
     )
-  }, [currentUser])
 
-  /* =================================
-     CANDIDATE PROFILE
-  ================================= */
+    if (!confirmed) return
 
-  const profile = useMemo(() => {
-    if (!currentUser) return null
+    setWithdrawing(applicationId)
+    setError('')
 
-    return (
-      readArray(STORAGE_KEYS.profiles).find(
-        (item) =>
-          item &&
-          String(item.userId) ===
-            String(currentUser.id)
-      ) || null
-    )
-  }, [currentUser])
+    try {
+      const updated = await candidateApi(
+        `/api/applications/${applicationId}/withdraw`,
+        { method: 'PATCH' }
+      )
 
-  /* =================================
-     PROFILE COMPLETION
-  ================================= */
+      setApplications(previous =>
+        previous.map(application =>
+          application.application_id === applicationId
+            ? updated
+            : application
+        )
+      )
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setWithdrawing(null)
+    }
+  }
+
+  const latestCV = [...cvs]
+    .sort((a, b) => b.cv_id - a.cv_id)
+    .find(cv => cv.parsing_status === 'completed')
 
   const completionFields = [
-    'name',
-    'phone',
-    'location',
-    'jobTitle',
-    'bio',
-    'skills',
-    'experience',
-    'education',
-    'cvName',
+    profile?.name,
+    profile?.phone,
+    profile?.location,
+    profile?.job_title,
+    profile?.bio,
+    profile?.skills,
+    profile?.experience,
+    profile?.education,
+    latestCV?.file_name,
   ]
 
-  const profileCompletion = profile
-    ? Math.round(
-        (
-          completionFields.filter(
-            (key) => hasValue(profile[key])
-          ).length /
-          completionFields.length
-        ) * 100
-      )
-    : 0
+  const profileCompletion = Math.round(
+    completionFields.filter(hasValue).length /
+    completionFields.length * 100
+  )
 
   const profileChecks = [
     {
@@ -165,7 +167,7 @@ function CandidateDashboard() {
     },
     {
       label: 'CV Added',
-      done: hasValue(profile?.cvName),
+      done: Boolean(latestCV),
     },
     {
       label: 'Skills Added',
@@ -181,87 +183,57 @@ function CandidateDashboard() {
     },
   ]
 
-  /* =================================
-     AVAILABLE JOBS
-  ================================= */
-
-  const availableJobs = useMemo(() => {
-    return readArray(STORAGE_KEYS.jobs)
-      .filter(
-        (job) =>
-          job &&
-          normalizeStatus(job.status) === 'active'
-      )
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt || 0) -
-          new Date(a.createdAt || 0)
-      )
-  }, [location.key])
-
-  const latestJobs = availableJobs.slice(0, 3)
-
-  /* =================================
-     APPLICATION STATISTICS
-  ================================= */
+  const countStatus = (...statuses) =>
+    applications.filter(application =>
+      statuses.includes(application.status)
+    ).length
 
   const totalApplications = applications.length
 
-  const interviewCount = applications.filter(
-    (application) =>
-      normalizeStatus(application.status) ===
-      'interview'
-  ).length
+  const shortlistedCount =
+    countStatus('shortlisted')
 
-  const shortlistedCount = applications.filter(
-    (application) =>
-      normalizeStatus(application.status) ===
-      'shortlisted'
-  ).length
+  const underReviewCount =
+    countStatus('applied', 'under_review')
 
-  const underReviewCount = applications.filter(
-    (application) =>
-      [
-        'new',
-        'applied',
-        'under review',
-      ].includes(
-        normalizeStatus(application.status)
+  const selectedCount =
+    countStatus('selected')
+
+  const rejectedCount =
+    countStatus('rejected')
+
+  const withdrawnCount =
+    countStatus('withdrawn')
+
+  const activeInterviews = interviews.filter(
+    interview =>
+      ['scheduled', 'rescheduled'].includes(
+        interview.status
       )
-  ).length
+  )
 
-  const selectedCount = applications.filter(
-    (application) =>
-      ['selected', 'hired'].includes(
-        normalizeStatus(application.status)
-      )
-  ).length
+  const latestJobs = [...jobs]
+    .filter(job => job.status === 'active')
+    .sort((a, b) => b.job_id - a.job_id)
+    .slice(0, 3)
 
-  const rejectedCount = applications.filter(
-    (application) =>
-      normalizeStatus(application.status) ===
-      'rejected'
-  ).length
+  const evaluatedApplications = applications.filter(
+    application => application.match_score != null
+  )
 
-  /* =================================
-     APPLICATION HISTORY
-  ================================= */
-
-  const applicationHistory = [...applications]
-    .sort(
-      (a, b) =>
-        new Date(b.appliedAt || 0) -
-        new Date(a.appliedAt || 0)
-    )
-
-  /* =================================
-     DASHBOARD INTERFACE
-  ================================= */
+  const averageScore =
+    evaluatedApplications.length > 0
+      ? (
+          evaluatedApplications.reduce(
+            (sum, application) =>
+              sum + Number(application.match_score),
+            0
+          ) / evaluatedApplications.length
+        ).toFixed(1)
+      : null
 
   return (
     <main className="candidate-dashboard">
-
-      {/* DASHBOARD HEADER */}
 
       <div className="dashboard-header">
 
@@ -287,541 +259,711 @@ function CandidateDashboard() {
 
       </div>
 
-      {/* ACCESS DENIED MESSAGE */}
-
       {location.state?.accessDenied && (
-        <div
-          role="alert"
-          style={{
-            padding: '14px 18px',
-            marginBottom: '20px',
-            border: '1px solid #fca5a5',
-            borderRadius: '10px',
-            color: '#dc2626',
-          }}
-        >
-          You do not have permission to access
-          that page.
-        </div>
+        <p role="alert" style={{ color: '#dc2626' }}>
+          You do not have permission to access that page.
+        </p>
       )}
 
-      {/* DASHBOARD STATISTICS */}
+      {error && (
+        <p role="alert" style={{ color: '#dc2626' }}>
+          {error}
+        </p>
+      )}
 
-      <section className="dashboard-stats">
-
-        {[
-          [
-            'Applications',
-            totalApplications,
-            'Total jobs applied',
-          ],
-          [
-            'Interviews',
-            interviewCount,
-            'Interview stage',
-          ],
-          [
-            'Shortlisted',
-            shortlistedCount,
-            'Applications shortlisted',
-          ],
-          [
-            'Profile',
-            `${profileCompletion}%`,
-            'Profile completion',
-          ],
-        ].map(([label, value, description]) => (
-
-          <div
-            className="dashboard-stat-card"
-            key={label}
-          >
-            <span>{label}</span>
-
-            <h2>{value}</h2>
-
-            <p>{description}</p>
-          </div>
-
-        ))}
-
-      </section>
-
-      {/* PROFILE AND APPLICATION PROGRESS */}
-
-      <section className="dashboard-grid">
-
-        {/* CANDIDATE PROFILE */}
-
+      {loading ? (
         <div className="dashboard-panel">
-
-          <div className="dashboard-panel-header">
-
-            <div>
-              <span className="section-label">
-                Profile
-              </span>
-
-              <h2>Candidate Profile</h2>
-            </div>
-
-            <span className="profile-percentage">
-              {profileCompletion}%
-            </span>
-
-          </div>
-
-          <p className="dashboard-muted">
-            {profileCompletion === 100
-              ? 'Your candidate profile is complete.'
-              : 'Complete your professional profile to keep your information ready for job applications.'}
-          </p>
-
-          {/* PROFILE PROGRESS BAR */}
-
-          <div
-            className="profile-progress"
-            role="progressbar"
-            aria-label="Profile completion"
-            aria-valuenow={profileCompletion}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div
-              className="profile-progress-fill"
-              style={{
-                width: `${profileCompletion}%`,
-              }}
-            />
-          </div>
-
-          {/* PROFILE CHECKLIST */}
-
-          <div className="profile-checklist">
-
-            {profileChecks.map((item) => (
-
-              <div key={item.label}>
-
-                <span>{item.label}</span>
-
-                <strong
-                  style={{
-                    color: item.done
-                      ? '#16a34a'
-                      : '#dc2626',
-                    fontWeight: 700,
-                  }}
-                >
-                  {item.done
-                    ? '✓ Complete'
-                    : 'Incomplete'}
-                </strong>
-
-              </div>
-
-            ))}
-
-          </div>
-
-          <Link
-            to="/my-profile"
-            className="dashboard-secondary-btn"
-          >
-            {profile
-              ? 'Edit Profile'
-              : 'Complete Profile'}
-          </Link>
-
+          <p>Loading your dashboard...</p>
         </div>
-
-        {/* APPLICATION PROGRESS */}
-
+      ) : error && !profile ? (
         <div className="dashboard-panel">
+          <h3>Unable to load dashboard</h3>
 
-          <div className="dashboard-panel-header">
+          <button
+            className="dashboard-primary-btn"
+            onClick={() => window.location.reload()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
 
-            <div>
-              <span className="section-label">
-                Progress
-              </span>
+          {/* DASHBOARD STATISTICS */}
 
-              <h2>Application Progress</h2>
-            </div>
-
-          </div>
-
-          <p className="dashboard-muted">
-            Keep track of your current recruitment
-            progress.
-          </p>
-
-          <div className="profile-checklist">
+          <section className="dashboard-stats">
 
             {[
               [
-                'Total Applications',
+                'Applications',
                 totalApplications,
+                'Total jobs applied',
               ],
               [
-                'Under Review',
-                underReviewCount,
+                'Interviews',
+                activeInterviews.length,
+                'Active interviews',
               ],
               [
                 'Shortlisted',
                 shortlistedCount,
+                'Applications shortlisted',
               ],
               [
-                'Interviews',
-                interviewCount,
+                'Profile',
+                `${profileCompletion}%`,
+                'Profile completion',
               ],
-              [
-                'Selected',
-                selectedCount,
-              ],
-              [
-                'Rejected',
-                rejectedCount,
-              ],
-            ].map(([label, value]) => (
+            ].map(([label, value, description]) => (
 
-              <div key={label}>
+              <div
+                className="dashboard-stat-card"
+                key={label}
+              >
                 <span>{label}</span>
-                <strong>{value}</strong>
+                <h2>{value}</h2>
+                <p>{description}</p>
               </div>
 
             ))}
 
-          </div>
+          </section>
 
-          <Link
-            to="/jobs"
-            className="dashboard-secondary-btn"
-          >
-            Find More Jobs
-          </Link>
+          {/* PROFILE AND APPLICATION PROGRESS */}
 
-        </div>
+          <section className="dashboard-grid">
 
-      </section>
+            <div className="dashboard-panel">
 
-      {/* CV MANAGEMENT */}
+              <div className="dashboard-panel-header">
+                <div>
+                  <span className="section-label">
+                    Profile
+                  </span>
+                  <h2>Candidate Profile</h2>
+                </div>
 
-      <section className="dashboard-section">
+                <span className="profile-percentage">
+                  {profileCompletion}%
+                </span>
+              </div>
 
-        <div className="dashboard-section-heading">
+              <p className="dashboard-muted">
+                {profileCompletion === 100
+                  ? 'Your candidate profile is complete.'
+                  : 'Complete your professional profile.'}
+              </p>
 
-          <div>
-            <span className="section-label">
-              Resume
-            </span>
+              <div
+                className="profile-progress"
+                role="progressbar"
+                aria-label="Profile completion"
+                aria-valuenow={profileCompletion}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="profile-progress-fill"
+                  style={{
+                    width: `${profileCompletion}%`,
+                  }}
+                />
+              </div>
 
-            <h2>My CV</h2>
-          </div>
+              <div className="profile-checklist">
 
-          <Link to="/my-profile">
-            Manage CV
-          </Link>
+                {profileChecks.map(item => (
+                  <div key={item.label}>
 
-        </div>
+                    <span>{item.label}</span>
 
-        <div className="dashboard-panel">
+                    <strong
+                      style={{
+                        color: item.done
+                          ? '#16a34a'
+                          : '#dc2626',
+                      }}
+                    >
+                      {item.done
+                        ? '✓ Complete'
+                        : 'Incomplete'}
+                    </strong>
 
-          {hasValue(profile?.cvName) ? (
+                  </div>
+                ))}
 
-            <>
+              </div>
+
+              <Link
+                to="/my-profile"
+                className="dashboard-secondary-btn"
+              >
+                Edit Profile
+              </Link>
+
+            </div>
+
+            <div className="dashboard-panel">
+
+              <div className="dashboard-panel-header">
+                <div>
+                  <span className="section-label">
+                    Progress
+                  </span>
+                  <h2>Application Progress</h2>
+                </div>
+              </div>
+
+              <div className="profile-checklist">
+
+                {[
+                  ['Total Applications', totalApplications],
+                  ['Under Review', underReviewCount],
+                  ['Shortlisted', shortlistedCount],
+                  ['Interview Stage', countStatus('interview_scheduled')],
+                  ['Selected', selectedCount],
+                  ['Rejected', rejectedCount],
+                  ['Withdrawn', withdrawnCount],
+                ].map(([label, value]) => (
+
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value}</strong>
+                  </div>
+
+                ))}
+
+              </div>
+
+              <Link
+                to="/jobs"
+                className="dashboard-secondary-btn"
+              >
+                Find More Jobs
+              </Link>
+
+            </div>
+
+          </section>
+
+          {/* CV MANAGEMENT */}
+
+          <section className="dashboard-section">
+
+            <div className="dashboard-section-heading">
+              <div>
+                <span className="section-label">
+                  Resume
+                </span>
+                <h2>My CV</h2>
+              </div>
+
+              <Link to="/my-profile">
+                Manage CV
+              </Link>
+            </div>
+
+            <div className="dashboard-panel">
+
+              {latestCV ? (
+                <>
+                  <div className="profile-checklist">
+
+                    <div>
+                      <span>Current CV</span>
+                      <strong>{latestCV.file_name}</strong>
+                    </div>
+
+                    <div>
+                      <span>Parsing Status</span>
+                      <strong style={{ color: '#16a34a' }}>
+                        Completed
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Uploaded On</span>
+                      <strong>
+                        {formatDate(latestCV.uploaded_at)}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Total Uploaded CVs</span>
+                      <strong>{cvs.length}</strong>
+                    </div>
+
+                  </div>
+
+                  <p className="dashboard-muted">
+                    Your parsed CV is ready for
+                    job applications and AI matching.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h3>No successfully parsed CV yet</h3>
+
+                  <p className="dashboard-muted">
+                    Upload a PDF or DOCX CV when
+                    applying for a job.
+                  </p>
+                </>
+              )}
+
+              <Link
+                to="/jobs"
+                className="dashboard-secondary-btn"
+              >
+                Browse Jobs
+              </Link>
+
+            </div>
+
+          </section>
+
+          {/* AI MATCHING */}
+
+          <section className="dashboard-section">
+
+            <div className="dashboard-section-heading">
+              <div>
+                <span className="section-label">
+                  AI Matching
+                </span>
+                <h2>AI Match & Skill Gap Analysis</h2>
+              </div>
+            </div>
+
+            <div className="dashboard-panel">
 
               <div className="profile-checklist">
 
                 <div>
-                  <span>Current CV</span>
-                  <strong>{profile.cvName}</strong>
-                </div>
-
-                <div>
-                  <span>Status</span>
-
-                  <strong
-                    style={{
-                      color: '#16a34a',
-                    }}
-                  >
-                    CV recorded
+                  <span>Evaluated Applications</span>
+                  <strong>
+                    {evaluatedApplications.length}
                   </strong>
                 </div>
 
                 <div>
-                  <span>AI Analysis</span>
-
+                  <span>Average Match Score</span>
                   <strong>
-                    Pending integration
+                    {averageScore === null
+                      ? 'Not evaluated'
+                      : `${averageScore}%`}
                   </strong>
                 </div>
 
               </div>
 
               <p className="dashboard-muted">
-                Your CV information is recorded in
-                your profile. AI parsing and matching
-                will be available after backend
-                integration.
+                Match scores compare CV content with
+                job requirements. They are screening
+                indicators, not hiring decisions.
               </p>
 
-              <Link
-                to="/my-profile"
-                className="dashboard-secondary-btn"
-              >
-                Manage CV
-              </Link>
+            </div>
 
-            </>
-
-          ) : (
-
-            <>
-
-              <h3>No CV added yet</h3>
-
-              <p className="dashboard-muted">
-                Add your CV to your candidate profile
-                to prepare for job applications and
-                future AI analysis.
-              </p>
-
-              <Link
-                to="/my-profile"
-                className="dashboard-secondary-btn"
-              >
-                Upload CV
-              </Link>
-
-            </>
-
-          )}
-
-        </div>
-
-      </section>
-
-      {/* LATEST JOB OPPORTUNITIES */}
-
-      <section className="dashboard-section">
-
-        <div className="dashboard-section-heading">
-
-          <div>
-            <span className="section-label">
-              Opportunities
-            </span>
-
-            <h2>Latest Job Opportunities</h2>
-          </div>
-
-          <Link to="/jobs">
-            View All Jobs
-          </Link>
-
-        </div>
-
-        {latestJobs.length > 0 ? (
-
-          <div className="recommended-job-grid">
-
-            {latestJobs.map((job) => (
+            {evaluatedApplications.map(application => (
 
               <div
-                className="recommended-job-card"
-                key={job.id}
+                className="dashboard-panel"
+                key={application.application_id}
+                style={{ marginTop: '16px' }}
               >
 
-                <div className="job-match">
-                  Active Job
+                <div className="dashboard-panel-header">
+                  <div>
+                    <h3>{application.job_title}</h3>
+                    <p>{application.company_name}</p>
+                  </div>
+
+                  <span className="profile-percentage">
+                    {application.match_score}%
+                  </span>
                 </div>
 
-                <h3>{job.title}</h3>
+                <div className="profile-progress">
+                  <div
+                    className="profile-progress-fill"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          Number(application.match_score)
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
 
-                <p>
-                  {job.company || 'Company not specified'}
+                <div className="profile-checklist">
+
+                  <div>
+                    <span>Skill Score</span>
+                    <strong>
+                      {application.skill_score == null
+                        ? 'Not available'
+                        : `${application.skill_score}%`}
+                    </strong>
+                  </div>
+
+                </div>
+
+                <h4>Matched Skills</h4>
+
+                <p style={{ color: '#16a34a' }}>
+                  {application.matched_skills?.length
+                    ? application.matched_skills.join(', ')
+                    : 'No matching skills detected'}
                 </p>
 
-                <span>
-                  {job.location || 'Location not specified'}
+                <h4>Skill Gap</h4>
+
+                <p style={{ color: '#d97706' }}>
+                  {application.missing_skills?.length
+                    ? application.missing_skills.join(', ')
+                    : 'No missing required skills detected'}
+                </p>
+
+                <small className="dashboard-muted">
+                  Missing skills are skills not detected
+                  in the submitted CV.
+                </small>
+
+              </div>
+
+            ))}
+
+            {evaluatedApplications.length === 0 && (
+              <p className="dashboard-muted">
+                Match results will appear when a
+                recruiter evaluates your application.
+              </p>
+            )}
+
+          </section>
+
+          {/* INTERVIEWS */}
+
+          <section className="dashboard-section">
+
+            <div className="dashboard-section-heading">
+              <div>
+                <span className="section-label">
+                  Interviews
                 </span>
+                <h2>My Interviews</h2>
+              </div>
+            </div>
+
+            {interviews.length === 0 ? (
+              <div className="dashboard-panel">
+                <h3>No interviews scheduled</h3>
+                <p className="dashboard-muted">
+                  Your interview details will appear here.
+                </p>
+              </div>
+            ) : (
+
+              interviews.map(interview => (
+
+                <div
+                  className="dashboard-panel"
+                  key={interview.interview_id}
+                  style={{ marginBottom: '16px' }}
+                >
+
+                  <div className="dashboard-panel-header">
+
+                    <div>
+                      <h3>{interview.job_title}</h3>
+                      <p>{interview.company_name}</p>
+                    </div>
+
+                    <strong>
+                      {formatStatus(interview.status)}
+                    </strong>
+
+                  </div>
+
+                  <div className="profile-checklist">
+
+                    <div>
+                      <span>Date</span>
+                      <strong>
+                        {formatDate(interview.interview_date)}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Time (Bangladesh)</span>
+                      <strong>
+                        {interview.interview_time?.slice(0, 5)}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Duration</span>
+                      <strong>
+                        {interview.duration_minutes} minutes
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Mode</span>
+                      <strong>
+                        {formatStatus(interview.interview_mode)}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Round</span>
+                      <strong>
+                        {interview.interview_round}
+                      </strong>
+                    </div>
+
+                    {interview.location && (
+                      <div>
+                        <span>Location</span>
+                        <strong>{interview.location}</strong>
+                      </div>
+                    )}
+
+                  </div>
+
+                  {interview.instructions && (
+                    <p>{interview.instructions}</p>
+                  )}
+
+                  {['scheduled', 'rescheduled'].includes(
+                    interview.status
+                  ) &&
+                    interview.meeting_link?.startsWith(
+                      'https://'
+                    ) && (
+                      <a
+                        href={interview.meeting_link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="dashboard-primary-btn"
+                      >
+                        Join Interview
+                      </a>
+                    )}
+
+                </div>
+
+              ))
+            )}
+
+          </section>
+
+          {/* LATEST JOB OPPORTUNITIES */}
+
+          <section className="dashboard-section">
+
+            <div className="dashboard-section-heading">
+
+              <div>
+                <span className="section-label">
+                  Opportunities
+                </span>
+                <h2>Latest Job Opportunities</h2>
+              </div>
+
+              <Link to="/jobs">
+                View All Jobs
+              </Link>
+
+            </div>
+
+            {latestJobs.length > 0 ? (
+
+              <div className="recommended-job-grid">
+
+                {latestJobs.map(job => (
+
+                  <div
+                    className="recommended-job-card"
+                    key={job.job_id}
+                  >
+
+                    <div className="job-match">
+                      Active Job
+                    </div>
+
+                    <h3>{job.job_title}</h3>
+                    <p>{job.company_name}</p>
+                    <span>{job.location}</span>
+
+                    <Link
+                      to={`/jobs/${job.job_id}`}
+                      className="dashboard-job-btn"
+                    >
+                      View Job
+                    </Link>
+
+                  </div>
+
+                ))}
+
+              </div>
+
+            ) : (
+
+              <div className="no-applicants">
+                <h3>No active jobs available</h3>
+                <p>
+                  New job opportunities will appear here.
+                </p>
+              </div>
+
+            )}
+
+          </section>
+
+          {/* APPLICATION HISTORY */}
+
+          <section className="dashboard-section">
+
+            <div className="dashboard-section-heading">
+
+              <div>
+                <span className="section-label">
+                  Applications
+                </span>
+                <h2>My Applications</h2>
+              </div>
+
+              <span>{totalApplications} total</span>
+
+            </div>
+
+            {applications.length > 0 ? (
+
+              <div className="application-table">
+
+                <div className="application-table-header">
+                  <span>Position</span>
+                  <span>Company</span>
+                  <span>Status</span>
+                </div>
+
+                {applications.map(application => (
+
+                  <div
+                    className="application-row"
+                    key={application.application_id}
+                  >
+
+                    <div>
+
+                      <strong>
+                        {application.job_title}
+                      </strong>
+
+                      <small
+                        style={{
+                          display: 'block',
+                          marginTop: '4px',
+                          opacity: 0.65,
+                        }}
+                      >
+                        Applied {formatDate(application.applied_at)}
+                      </small>
+
+                      <small style={{ display: 'block' }}>
+                        AI Match: {
+                          application.match_score == null
+                            ? 'Not evaluated'
+                            : `${application.match_score}%`
+                        }
+                      </small>
+
+                    </div>
+
+                    <span>
+                      {application.company_name}
+                    </span>
+
+                    <div>
+
+                      <span
+                        className={`application-status ${
+                          application.status.replaceAll('_', '-')
+                        }`}
+                      >
+                        {formatStatus(application.status)}
+                      </span>
+
+                      {[
+                        'applied',
+                        'under_review',
+                        'shortlisted',
+                      ].includes(application.status) && (
+
+                        <button
+                          type="button"
+                          disabled={withdrawing !== null}
+                          onClick={() =>
+                            withdrawApplication(
+                              application.application_id
+                            )
+                          }
+                          style={{
+                            display: 'block',
+                            marginTop: '8px',
+                            color: '#dc2626',
+                            background: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {withdrawing === application.application_id
+                            ? 'Withdrawing...'
+                            : 'Withdraw'}
+                        </button>
+
+                      )}
+
+                    </div>
+
+                  </div>
+
+                ))}
+
+              </div>
+
+            ) : (
+
+              <div className="no-applicants">
+
+                <h3>No applications yet</h3>
+
+                <p>
+                  Your submitted applications
+                  will appear here.
+                </p>
 
                 <Link
-                  to={`/jobs/${job.id}?source=recruiter`}
-                  className="dashboard-job-btn"
+                  to="/jobs"
+                  className="dashboard-primary-btn"
                 >
-                  View Job
+                  Browse Jobs
                 </Link>
 
               </div>
 
-            ))}
+            )}
 
-          </div>
+          </section>
 
-        ) : (
-
-          <div className="no-applicants">
-
-            <h3>No active jobs available</h3>
-
-            <p>
-              New job opportunities will appear here
-              when recruiters publish job listings.
-            </p>
-
-          </div>
-
-        )}
-
-      </section>
-
-      {/* AI JOB RECOMMENDATIONS */}
-
-      <section className="dashboard-section">
-
-        <div className="dashboard-section-heading">
-
-          <div>
-            <span className="section-label">
-              AI Matching
-            </span>
-
-            <h2>Personalized Job Recommendations</h2>
-          </div>
-
-        </div>
-
-        <div className="dashboard-panel">
-
-          <h3>AI recommendations are not available yet</h3>
-
-          <p className="dashboard-muted">
-            Personalized job recommendations will
-            compare your CV, skills, experience and
-            qualifications with job requirements
-            after the AI matching service is connected.
-          </p>
-
-          <Link
-            to="/my-profile"
-            className="dashboard-secondary-btn"
-          >
-            Update Your Profile
-          </Link>
-
-        </div>
-
-      </section>
-
-      {/* APPLICATION HISTORY */}
-
-      <section className="dashboard-section">
-
-        <div className="dashboard-section-heading">
-
-          <div>
-            <span className="section-label">
-              Applications
-            </span>
-
-            <h2>My Applications</h2>
-          </div>
-
-          <span>
-            {totalApplications} total
-          </span>
-
-        </div>
-
-        {applicationHistory.length > 0 ? (
-
-          <div className="application-table">
-
-            <div className="application-table-header">
-
-              <span>Position</span>
-
-              <span>Company</span>
-
-              <span>Status</span>
-
-            </div>
-
-            {applicationHistory.map((application) => (
-
-              <div
-                className="application-row"
-                key={application.id}
-              >
-
-                <div>
-
-                  <strong>
-                    {application.jobTitle ||
-                      'Job Position'}
-                  </strong>
-
-                  <small
-                    style={{
-                      display: 'block',
-                      marginTop: '4px',
-                      opacity: 0.65,
-                    }}
-                  >
-                    Applied{' '}
-                    {formatDate(
-                      application.appliedAt
-                    )}
-                  </small>
-
-                </div>
-
-                <span>
-                  {application.company ||
-                    'Company not specified'}
-                </span>
-
-                <span
-                  className={`application-status ${normalizeStatus(
-                    application.status
-                  ).replace(/\s+/g, '-')}`}
-                >
-                  {application.status || 'New'}
-                </span>
-
-              </div>
-
-            ))}
-
-          </div>
-
-        ) : (
-
-          <div className="no-applicants">
-
-            <h3>No applications yet</h3>
-
-            <p>
-              When you apply for a job, your
-              application and its status will
-              appear here.
-            </p>
-
-            <Link
-              to="/jobs"
-              className="dashboard-primary-btn"
-            >
-              Browse Jobs
-            </Link>
-
-          </div>
-
-        )}
-
-      </section>
+        </>
+      )}
 
     </main>
   )

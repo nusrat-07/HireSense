@@ -1,9 +1,6 @@
 
-import os
 import secrets
-from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
@@ -25,12 +22,6 @@ from utils.security import hash_password, verify_password
 from utils.token import create_access_token, decode_access_token
 
 
-load_dotenv(
-    Path(__file__).resolve().parent.parent / ".env"
-)
-
-RECRUITER_ACCESS_CODE = os.getenv("RECRUITER_ACCESS_CODE")
-
 router = APIRouter(
     prefix="/api/auth",
     tags=["Authentication"]
@@ -38,7 +29,9 @@ router = APIRouter(
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
-DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(32))
+DUMMY_PASSWORD_HASH = hash_password(
+    secrets.token_urlsafe(32)
+)
 
 
 # ==========================================
@@ -54,26 +47,6 @@ def register(
     data: RegisterRequest,
     db: Session = Depends(get_db)
 ):
-
-    if data.role == "recruiter":
-
-        if not RECRUITER_ACCESS_CODE:
-            raise HTTPException(
-                status_code=503,
-                detail="Recruiter registration is unavailable"
-            )
-
-        submitted_code = (data.access_code or "").encode("utf-8")
-        expected_code = RECRUITER_ACCESS_CODE.encode("utf-8")
-
-        if not secrets.compare_digest(
-            submitted_code,
-            expected_code
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="Invalid recruiter access code"
-            )
 
     try:
 
@@ -127,6 +100,11 @@ def register(
         db.commit()
 
         return response
+
+    except HTTPException:
+
+        db.rollback()
+        raise
 
     except IntegrityError:
 

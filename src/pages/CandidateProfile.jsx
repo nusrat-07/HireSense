@@ -1,611 +1,272 @@
-import { useMemo, useState } from 'react'
-import {
-  Link,
-  useParams,
-} from 'react-router-dom'
+
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { apiRequest } from '../services/api'
+
+const STATUS = {
+  applied: 'New',
+  under_review: 'Under Review',
+  shortlisted: 'Shortlisted',
+  interview_scheduled: 'Interview Scheduled',
+  selected: 'Selected',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
+}
+
+function getToken() {
+  try {
+    const storage = sessionStorage.getItem('hireai_current_user')
+      ? sessionStorage
+      : localStorage
+
+    const user = JSON.parse(
+      storage.getItem('hireai_current_user') || 'null'
+    )
+
+    if (
+      !user ||
+      (user.role || user.accountType) !== 'recruiter'
+    ) {
+      return null
+    }
+
+    return user.access_token ||
+      user.accessToken ||
+      user.token ||
+      storage.getItem('hireai_access_token')
+
+  } catch {
+    return null
+  }
+}
+
+function formatDate(value) {
+  if (!value) return 'Not available'
+
+  const date = new Date(value)
+
+  return Number.isNaN(date.getTime())
+    ? 'Not available'
+    : date.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'Asia/Dhaka',
+      })
+}
 
 function CandidateProfile() {
   const { id } = useParams()
 
-  /*
-    --------------------------------
-    DEMO CANDIDATES
-    --------------------------------
-  */
-
-  const demoCandidates = [
-    {
-      id: '1',
-      name: 'Sarah Johnson',
-      initials: 'SJ',
-      role: 'Frontend Developer',
-      email: 'sarah.johnson@example.com',
-      phone: '+1 (555) 123-4567',
-      location: 'New York, NY',
-      experience: '3 Years',
-      education: 'B.Sc. in Computer Science',
-      university: 'New York University',
-      match: 94,
-      status: 'Shortlisted',
-      applied: 'Sep 24, 2026',
-      skills: [
-        'React',
-        'JavaScript',
-        'HTML',
-        'CSS',
-        'Git',
-        'Responsive Design',
-      ],
-      summary:
-        'Frontend developer with experience building responsive and user-friendly web applications using React and modern JavaScript.',
-      strengths: [
-        'Strong React experience',
-        'Good frontend fundamentals',
-        'Relevant technical skills',
-        'Experience matches the role',
-      ],
-      isRealApplication: false,
-    },
-
-    {
-      id: '2',
-      name: 'Michael Chen',
-      initials: 'MC',
-      role: 'React Developer',
-      email: 'michael.chen@example.com',
-      phone: '+1 (555) 234-5678',
-      location: 'New York, NY',
-      experience: '4 Years',
-      education: 'B.Sc. in Software Engineering',
-      university: 'Boston University',
-      match: 91,
-      status: 'Under Review',
-      applied: 'Sep 23, 2026',
-      skills: [
-        'React',
-        'Node.js',
-        'TypeScript',
-        'JavaScript',
-        'REST API',
-        'Git',
-      ],
-      summary:
-        'React developer with experience creating scalable web applications and working with modern JavaScript and TypeScript technologies.',
-      strengths: [
-        'Strong React knowledge',
-        'TypeScript experience',
-        'Backend integration experience',
-        'Good overall technical match',
-      ],
-      isRealApplication: false,
-    },
-
-    {
-      id: '3',
-      name: 'Emily Davis',
-      initials: 'ED',
-      role: 'UI/UX Designer',
-      email: 'emily.davis@example.com',
-      phone: '+1 (555) 345-6789',
-      location: 'Brooklyn, NY',
-      experience: '2 Years',
-      education: 'B.A. in Digital Design',
-      university: 'Parsons School of Design',
-      match: 88,
-      status: 'Interview',
-      applied: 'Sep 22, 2026',
-      skills: [
-        'Figma',
-        'UI Design',
-        'UX Research',
-        'Prototyping',
-        'Wireframing',
-        'Design Systems',
-      ],
-      summary:
-        'UI/UX designer focused on creating clean, accessible and intuitive digital experiences for web products.',
-      strengths: [
-        'Strong UI design portfolio',
-        'Relevant Figma experience',
-        'Good prototyping skills',
-        'User-centered design experience',
-      ],
-      isRealApplication: false,
-    },
-
-    {
-      id: '4',
-      name: 'Daniel Wilson',
-      initials: 'DW',
-      role: 'Frontend Developer',
-      email: 'daniel.wilson@example.com',
-      phone: '+1 (555) 456-7890',
-      location: 'Queens, NY',
-      experience: '2 Years',
-      education: 'B.Sc. in Information Technology',
-      university: 'City University of New York',
-      match: 84,
-      status: 'New',
-      applied: 'Sep 21, 2026',
-      skills: [
-        'HTML',
-        'CSS',
-        'JavaScript',
-        'React',
-        'Bootstrap',
-        'Git',
-      ],
-      summary:
-        'Frontend developer with practical experience creating responsive websites and JavaScript-based user interfaces.',
-      strengths: [
-        'Good frontend foundation',
-        'Responsive design experience',
-        'Relevant JavaScript skills',
-        'Growing React experience',
-      ],
-      isRealApplication: false,
-    },
-
-    {
-      id: '5',
-      name: 'Sophia Martinez',
-      initials: 'SM',
-      role: 'Junior Web Developer',
-      email: 'sophia.martinez@example.com',
-      phone: '+1 (555) 567-8901',
-      location: 'New Jersey',
-      experience: '1 Year',
-      education: 'B.Sc. in Computer Science',
-      university: 'Rutgers University',
-      match: 79,
-      status: 'New',
-      applied: 'Sep 20, 2026',
-      skills: [
-        'React',
-        'Bootstrap',
-        'JavaScript',
-        'HTML',
-        'CSS',
-        'Git',
-      ],
-      summary:
-        'Junior web developer with foundational frontend development skills and hands-on experience building responsive web interfaces.',
-      strengths: [
-        'Good junior-level skill set',
-        'React fundamentals',
-        'Responsive development experience',
-        'Strong learning potential',
-      ],
-      isRealApplication: false,
-    },
-  ]
-
-  /*
-    --------------------------------
-    LOAD APPLICATIONS
-    --------------------------------
-  */
-
-  const getApplications = () => {
-    try {
-      const saved =
-        localStorage.getItem(
-          'hireai_applications'
-        )
-
-      if (!saved) {
-        return []
-      }
-
-      const parsed =
-        JSON.parse(saved)
-
-      return Array.isArray(parsed)
-        ? parsed
-        : []
-    } catch (error) {
-      console.error(
-        'Could not load applications:',
-        error
-      )
-
-      return []
-    }
-  }
-
-  /*
-    --------------------------------
-    LOAD JOBS
-    --------------------------------
-  */
-
-  const getJobs = () => {
-    try {
-      const saved =
-        localStorage.getItem(
-          'hireai_jobs'
-        )
-
-      if (!saved) {
-        return []
-      }
-
-      const parsed =
-        JSON.parse(saved)
-
-      return Array.isArray(parsed)
-        ? parsed
-        : []
-    } catch (error) {
-      console.error(
-        'Could not load jobs:',
-        error
-      )
-
-      return []
-    }
-  }
-
-  const [applications, setApplications] =
-    useState(getApplications)
-
-  /*
-    --------------------------------
-    HELPERS
-    --------------------------------
-  */
-
-  const getInitials = (name = '') => {
-    const words = name
-      .trim()
-      .split(' ')
-      .filter(Boolean)
-
-    if (words.length === 0) {
-      return '?'
-    }
-
-    if (words.length === 1) {
-      return words[0]
-        .charAt(0)
-        .toUpperCase()
-    }
-
-    return (
-      words[0].charAt(0) +
-      words[
-        words.length - 1
-      ].charAt(0)
-    ).toUpperCase()
-  }
-
-  const formatDate = (date) => {
-    if (!date) {
-      return 'Unknown'
-    }
-
-    const parsedDate =
-      new Date(date)
-
-    if (
-      Number.isNaN(
-        parsedDate.getTime()
-      )
-    ) {
-      return date
-    }
-
-    return parsedDate.toLocaleDateString(
-      'en-US',
-      {
-        month: 'short',
-        day: '2-digit',
-        year: 'numeric',
-      }
-    )
-  }
-
-  /*
-    --------------------------------
-    FIND REAL APPLICATION
-    --------------------------------
-  */
-
-  const realApplication =
-    useMemo(() => {
-      return (
-        applications.find(
-          (application) =>
-            String(
-              application.id
-            ) === String(id)
-        ) || null
-      )
-    }, [applications, id])
-
-  /*
-    --------------------------------
-    FIND DEMO CANDIDATE
-    --------------------------------
-  */
-
-  const demoCandidate =
-    useMemo(() => {
-      return (
-        demoCandidates.find(
-          (candidate) =>
-            String(
-              candidate.id
-            ) === String(id)
-        ) || null
-      )
-    }, [id])
-
-  /*
-    --------------------------------
-    BUILD REAL CANDIDATE PROFILE
-    --------------------------------
-  */
-
-  const realCandidate =
-    useMemo(() => {
-      if (!realApplication) {
-        return null
-      }
-
-      const jobs = getJobs()
-
-      const relatedJob =
-        jobs.find(
-          (job) =>
-            String(job.id) ===
-            String(
-              realApplication.jobId
-            )
-        ) || null
-
-      const jobSkills =
-        Array.isArray(
-          relatedJob?.skills
-        )
-          ? relatedJob.skills
-          : []
-
-      return {
-        id:
-          realApplication.id,
-
-        name:
-          realApplication.name ||
-          'Candidate',
-
-        initials:
-          getInitials(
-            realApplication.name
-          ),
-
-        role:
-          realApplication.jobTitle ||
-          relatedJob?.title ||
-          'Candidate',
-
-        email:
-          realApplication.email ||
-          'Not provided',
-
-        phone:
-          realApplication.phone ||
-          'Not provided',
-
-        location:
-          realApplication.location ||
-          'Not provided',
-
-        experience:
-          realApplication.experience ||
-          'Not provided',
-
-        education:
-          realApplication.education ||
-          'Not provided',
-
-        university:
-          realApplication.university ||
-          'Not provided',
-
-        match:
-          realApplication.matchScore,
-
-        status:
-          realApplication.status ||
-          'New',
-
-        applied:
-          formatDate(
-            realApplication.appliedAt
-          ),
-
-        skills:
-          Array.isArray(
-            realApplication.skills
-          ) &&
-          realApplication.skills.length >
-            0
-            ? realApplication.skills
-            : jobSkills,
-
-        summary:
-          realApplication.coverLetter ||
-          'The candidate has not provided an additional professional summary.',
-
-        strengths: [
-          'Application submitted successfully',
-          'Candidate information available for recruiter review',
-          relatedJob
-            ? `Applied for ${relatedJob.title}`
-            : 'Application linked to a job position',
-        ],
-
-        cvName:
-          realApplication.cvName ||
-          '',
-
-        coverLetter:
-          realApplication.coverLetter ||
-          '',
-
-        company:
-          realApplication.company ||
-          relatedJob?.company ||
-          '',
-
-        jobId:
-          realApplication.jobId,
-
-        isRealApplication: true,
-      }
-    }, [realApplication])
-
-  /*
-    --------------------------------
-    CHOOSE PROFILE
-    --------------------------------
-  */
-
-  const candidate =
-    realCandidate ||
-    demoCandidate
-
-  /*
-    --------------------------------
-    SYNC JOB COUNTS
-    --------------------------------
-  */
-
-  const syncJobCounts = (
-    updatedApplications
-  ) => {
-    const jobs = getJobs()
-
-    const updatedJobs =
-      jobs.map((job) => {
-        const applicationsForJob =
-          updatedApplications.filter(
-            (application) =>
-              String(
-                application.jobId
-              ) === String(job.id)
-          )
-
-        const shortlisted =
-          applicationsForJob.filter(
-            (application) =>
-              application.status ===
-                'Shortlisted' ||
-              application.status ===
-                'Interview'
-          ).length
-
-        return {
-          ...job,
-
-          applicants:
-            applicationsForJob.length,
-
-          shortlisted,
+  const [token] = useState(getToken)
+  const [application, setApplication] = useState(null)
+  const [analysis, setAnalysis] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadApplication() {
+      setLoading(true)
+      setError('')
+      setMessage('')
+      setApplication(null)
+      setAnalysis(null)
+
+      try {
+        if (!token) {
+          throw new Error('Please sign in as a recruiter.')
         }
-      })
 
-    localStorage.setItem(
-      'hireai_jobs',
-      JSON.stringify(
-        updatedJobs
-      )
-    )
-  }
+        const result = await apiRequest(
+          `/applications/${id}`,
+          { token }
+        )
 
-  /*
-    --------------------------------
-    UPDATE REAL APPLICATION
-    --------------------------------
-  */
+        if (cancelled) return
 
-  const updateApplicationStatus = (
-    newStatus
-  ) => {
-    if (
-      !candidate ||
-      !candidate.isRealApplication
-    ) {
-      alert(
-        `Demo candidate status changed to ${newStatus} for preview only.`
-      )
-      return
+        setApplication(result)
+
+        if (result.match_score != null) {
+          try {
+            const match = await apiRequest(
+              `/ai/match/${id}`,
+              { token }
+            )
+
+            if (!cancelled) {
+              setAnalysis(match)
+            }
+          } catch {
+            // Application details remain available.
+          }
+        }
+
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message)
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
     }
 
-    const updatedApplications =
-      applications.map(
-        (application) =>
-          String(
-            application.id
-          ) === String(id)
-            ? {
-                ...application,
+    loadApplication()
 
-                status:
-                  newStatus,
+    return () => {
+      cancelled = true
+    }
+  }, [id, token])
 
-                updatedAt:
-                  new Date()
-                    .toISOString(),
-              }
-            : application
+  async function updateStatus(newStatus) {
+    if (busy || !application) return
+
+    const confirmed = window.confirm(
+      `Change application status to ${STATUS[newStatus]}?`
+    )
+
+    if (!confirmed) return
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const updated = await apiRequest(
+        `/applications/${id}/status`,
+        {
+          method: 'PATCH',
+          token,
+          body: {
+            status: newStatus,
+          },
+        }
       )
 
-    setApplications(
-      updatedApplications
-    )
+      setApplication(updated)
 
-    localStorage.setItem(
-      'hireai_applications',
-      JSON.stringify(
-        updatedApplications
+      setMessage(
+        'Application status updated successfully.'
       )
-    )
 
-    syncJobCounts(
-      updatedApplications
-    )
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  /*
-    --------------------------------
-    NOT FOUND
-    --------------------------------
-  */
+  async function runMatch() {
+    if (busy || !application) return
 
-  if (!candidate) {
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const result = await apiRequest(
+        `/ai/match/${id}`,
+        {
+          method: 'POST',
+          token,
+        }
+      )
+
+      setAnalysis(result)
+
+      setApplication(previous => ({
+        ...previous,
+        match_score: result.match_score,
+        skill_score: result.skill_score,
+        matched_skills: result.matched_skills,
+        missing_skills: result.missing_skills,
+      }))
+
+      setMessage('AI analysis completed successfully.')
+
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function downloadCV() {
+    if (busy || !application?.cv_id) return
+
+    setBusy(true)
+    setError('')
+
+    try {
+      const baseUrl = (
+        import.meta.env.VITE_API_BASE_URL ||
+        'http://127.0.0.1:8001/api'
+      ).replace(/\/+$/, '')
+
+      const response = await fetch(
+        `${baseUrl}/cv/${application.cv_id}/download`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      )
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => null)
+
+        throw new Error(
+          typeof data?.detail === 'string'
+            ? data.detail
+            : 'Unable to download CV.'
+        )
+      }
+
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+
+      const link = document.createElement('a')
+
+      link.href = url
+      link.download = application.cv_name || 'candidate-cv'
+
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading || !application) {
     return (
       <main className="candidate-profile-page">
 
-        <div className="candidate-profile-topbar">
+        <section className="candidate-profile-card">
 
-          <div>
+          <span className="section-label">
+            Candidate Profile
+          </span>
 
-            <span className="section-label">
-              Candidate Profile
-            </span>
+          <h1>
+            {loading
+              ? 'Loading Applicant...'
+              : 'Applicant Unavailable'}
+          </h1>
 
-            <h1>
-              Candidate Not Found
-            </h1>
-
-            <p>
-              This candidate profile
-              could not be found.
-            </p>
-
-          </div>
+          {error && (
+            <p role="alert">{error}</p>
+          )}
 
           <Link
             to="/review-applicants"
@@ -614,20 +275,35 @@ function CandidateProfile() {
             Back to Applicants
           </Link>
 
-        </div>
+        </section>
 
       </main>
     )
   }
 
-  const hasMatchScore =
-    candidate.match !== null &&
-    candidate.match !== undefined
+  const name = application.candidate_name || 'Candidate'
+
+  const initials = name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(word => word.charAt(0))
+    .join('')
+    .toUpperCase()
+
+  const hasMatch = application.match_score != null
+
+  const matchedSkills = Array.isArray(application.matched_skills)
+    ? application.matched_skills
+    : []
+
+  const missingSkills = Array.isArray(application.missing_skills)
+    ? application.missing_skills
+    : []
+
+  const status = application.status
 
   return (
     <main className="candidate-profile-page">
-
-      {/* TOP BAR */}
 
       <div className="candidate-profile-topbar">
 
@@ -637,24 +313,16 @@ function CandidateProfile() {
             Candidate Profile
           </span>
 
-          <h1>
-            Applicant Details
-          </h1>
+          <h1>Applicant Details</h1>
 
           <p>
-            Review candidate information,
-            application details and
-            recruitment status.
+            Review submitted applications and AI match results.
           </p>
 
         </div>
 
         <Link
-          to={
-            candidate.jobId
-              ? `/review-applicants?job=${candidate.jobId}`
-              : '/review-applicants'
-          }
+          to={`/review-applicants?job=${application.job_id}`}
           className="dashboard-secondary-btn"
         >
           Back to Applicants
@@ -662,38 +330,40 @@ function CandidateProfile() {
 
       </div>
 
-      {/* HERO */}
+      {error && (
+        <p role="alert" style={{ color: '#dc2626' }}>
+          {error}
+        </p>
+      )}
+
+      {message && (
+        <p role="status" style={{ color: '#16a34a' }}>
+          {message}
+        </p>
+      )}
 
       <section className="candidate-profile-hero">
 
         <div className="candidate-profile-identity">
 
           <div className="candidate-profile-avatar">
-            {candidate.initials}
+            {initials}
           </div>
 
           <div>
 
-            <h2>
-              {candidate.name}
-            </h2>
+            <h2>{name}</h2>
 
-            <p>
-              {candidate.role}
-            </p>
+            <p>{application.job_title}</p>
 
             <div className="candidate-profile-contact">
 
               <span>
-                {candidate.location}
+                {application.candidate_email}
               </span>
 
               <span>
-                {candidate.email}
-              </span>
-
-              <span>
-                {candidate.phone}
+                {application.candidate_phone || 'Phone not provided'}
               </span>
 
             </div>
@@ -702,101 +372,53 @@ function CandidateProfile() {
 
         </div>
 
-        {hasMatchScore ? (
+        <div className="candidate-profile-score">
 
-          <div className="candidate-profile-score">
+          <strong>
+            {hasMatch
+              ? `${application.match_score}%`
+              : '—'}
+          </strong>
 
-            <strong>
-              {candidate.match}%
-            </strong>
+          <span>
+            {hasMatch ? 'AI Match' : 'AI Pending'}
+          </span>
 
-            <span>
-              AI Match
-            </span>
-
-          </div>
-
-        ) : (
-
-          <div className="candidate-profile-score">
-
-            <strong>
-              —
-            </strong>
-
-            <span>
-              AI Pending
-            </span>
-
-          </div>
-
-        )}
+        </div>
 
       </section>
-
-      {/* STATS */}
 
       <section className="candidate-profile-stats">
 
         <div>
-
-          <span>
-            Experience
-          </span>
-
-          <strong>
-            {candidate.experience}
-          </strong>
-
+          <span>Application ID</span>
+          <strong>#{application.application_id}</strong>
         </div>
 
         <div>
-
-          <span>
-            Application Status
-          </span>
-
-          <strong>
-            {candidate.status}
-          </strong>
-
+          <span>Application Status</span>
+          <strong>{STATUS[status] || status}</strong>
         </div>
 
         <div>
-
-          <span>
-            Applied
-          </span>
-
-          <strong>
-            {candidate.applied}
-          </strong>
-
+          <span>Applied</span>
+          <strong>{formatDate(application.applied_at)}</strong>
         </div>
 
         <div>
-
-          <span>
-            AI Match
-          </span>
-
+          <span>AI Match</span>
           <strong>
-            {hasMatchScore
-              ? `${candidate.match}%`
+            {hasMatch
+              ? `${application.match_score}%`
               : 'Pending'}
           </strong>
-
         </div>
 
       </section>
 
       <div className="candidate-profile-grid">
 
-        {/* MAIN */}
-
         <div className="candidate-profile-main">
-
-          {/* OVERVIEW */}
 
           <section className="candidate-profile-card">
 
@@ -804,198 +426,136 @@ function CandidateProfile() {
               Application
             </span>
 
-            <h2>
-              Candidate Overview
-            </h2>
-
-            <p className="candidate-profile-summary">
-              {candidate.summary}
-            </p>
-
-          </section>
-
-          {/* APPLICATION DETAILS */}
-
-          {candidate.isRealApplication && (
-
-            <section className="candidate-profile-card">
-
-              <span className="section-label">
-                Application Details
-              </span>
-
-              <h2>
-                Submitted Application
-              </h2>
-
-              <div className="candidate-profile-info-row">
-
-                <div>
-
-                  <span>
-                    Position
-                  </span>
-
-                  <strong>
-                    {candidate.role}
-                  </strong>
-
-                  <p>
-                    {candidate.company ||
-                      'Company information unavailable'}
-                  </p>
-
-                </div>
-
-                <div>
-
-                  <span>
-                    CV
-                  </span>
-
-                  <strong>
-                    {candidate.cvName ||
-                      'No CV filename available'}
-                  </strong>
-
-                  <p>
-                    CV file information
-                    submitted with the
-                    application.
-                  </p>
-
-                </div>
-
-              </div>
-
-            </section>
-
-          )}
-
-          {/* COVER LETTER */}
-
-          {candidate.isRealApplication &&
-            candidate.coverLetter && (
-
-            <section className="candidate-profile-card">
-
-              <span className="section-label">
-                Cover Letter
-              </span>
-
-              <h2>
-                Candidate Message
-              </h2>
-
-              <p className="candidate-profile-summary">
-                {
-                  candidate.coverLetter
-                }
-              </p>
-
-            </section>
-
-          )}
-
-          {/* SKILLS */}
-
-          <section className="candidate-profile-card">
-
-            <span className="section-label">
-              Skills
-            </span>
-
-            <h2>
-              Technical Skills
-            </h2>
-
-            {candidate.skills.length >
-            0 ? (
-
-              <div className="candidate-profile-skills">
-
-                {candidate.skills.map(
-                  (skill) => (
-
-                    <span key={skill}>
-                      {skill}
-                    </span>
-
-                  )
-                )}
-
-              </div>
-
-            ) : (
-
-              <p className="candidate-profile-summary">
-                Skills have not been
-                added to this candidate
-                profile yet.
-              </p>
-
-            )}
-
-          </section>
-
-          {/* BACKGROUND */}
-
-          <section className="candidate-profile-card">
-
-            <span className="section-label">
-              Background
-            </span>
-
-            <h2>
-              Education & Experience
-            </h2>
+            <h2>Submitted Application</h2>
 
             <div className="candidate-profile-info-row">
 
               <div>
-
-                <span>
-                  Education
-                </span>
-
-                <strong>
-                  {candidate.education}
-                </strong>
-
-                <p>
-                  {candidate.university}
-                </p>
-
+                <span>Position</span>
+                <strong>{application.job_title}</strong>
+                <p>{application.company_name}</p>
               </div>
 
               <div>
-
-                <span>
-                  Professional Experience
-                </span>
-
+                <span>Job Location</span>
                 <strong>
-                  {candidate.experience}
+                  {application.job_location || 'Not specified'}
                 </strong>
-
-                <p>
-                  Candidate for{' '}
-                  {candidate.role}.
-                </p>
-
               </div>
 
             </div>
 
           </section>
 
+          <section className="candidate-profile-card">
+
+            <span className="section-label">
+              Resume
+            </span>
+
+            <h2>Candidate CV</h2>
+
+            <p>
+              {application.cv_name || 'CV unavailable'}
+            </p>
+
+            {application.cv_id && (
+              <button
+                type="button"
+                className="dashboard-primary-btn"
+                onClick={downloadCV}
+                disabled={busy}
+              >
+                Download CV
+              </button>
+            )}
+
+          </section>
+
+          <section className="candidate-profile-card">
+
+            <span className="section-label">
+              Cover Letter
+            </span>
+
+            <h2>Candidate Message</h2>
+
+            <p
+              className="candidate-profile-summary"
+              style={{ whiteSpace: 'pre-wrap' }}
+            >
+              {application.cover_letter ||
+                'No cover letter submitted.'}
+            </p>
+
+          </section>
+
+          <section className="candidate-profile-card">
+
+            <span className="section-label">
+              AI Skill Analysis
+            </span>
+
+            <h2>Matched Skills</h2>
+
+            {matchedSkills.length > 0 ? (
+
+              <div className="candidate-profile-skills">
+
+                {matchedSkills.map(skill => (
+                  <span key={skill}>{skill}</span>
+                ))}
+
+              </div>
+
+            ) : (
+              <p>
+                {hasMatch
+                  ? 'No matching skills detected.'
+                  : 'AI evaluation is pending.'}
+              </p>
+            )}
+
+            <h2 style={{ marginTop: '24px' }}>
+              Skill Gap
+            </h2>
+
+            {missingSkills.length > 0 ? (
+
+              <div className="candidate-profile-skills">
+
+                {missingSkills.map(skill => (
+                  <span
+                    key={skill}
+                    style={{
+                      color: '#b45309',
+                      background: '#fff7ed',
+                    }}
+                  >
+                    {skill}
+                  </span>
+                ))}
+
+              </div>
+
+            ) : (
+              <p>
+                {hasMatch
+                  ? 'No missing required skills detected.'
+                  : 'AI evaluation is pending.'}
+              </p>
+            )}
+
+            <p className="dashboard-muted">
+              Missing skills are skills not detected
+              in the submitted CV.
+            </p>
+
+          </section>
+
         </div>
 
-        {/* SIDEBAR */}
-
         <aside className="candidate-profile-sidebar">
-
-          {/* AI ANALYSIS */}
 
           <section className="candidate-profile-card">
 
@@ -1003,88 +563,74 @@ function CandidateProfile() {
               AI Analysis
             </span>
 
-            <h2>
-              Match Analysis
-            </h2>
+            <h2>Match Analysis</h2>
 
-            {hasMatchScore ? (
+            {hasMatch ? (
               <>
 
                 <div className="candidate-large-score">
-                  {candidate.match}%
+                  {application.match_score}%
                 </div>
 
                 <div className="candidate-profile-progress">
 
-                  <div
-                    style={{
-                      width: `${candidate.match}%`,
-                    }}
-                  ></div>
+                  <div style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        Number(application.match_score)
+                      )
+                    )}%`,
+                  }} />
 
                 </div>
 
                 <p>
-                  The current AI match
-                  score estimates how
-                  closely this candidate
-                  matches the position.
+                  Skill Score: {
+                    application.skill_score == null
+                      ? 'Not available'
+                      : `${application.skill_score}%`
+                  }
                 </p>
+
+                {analysis?.explanation && (
+                  <p style={{ whiteSpace: 'pre-wrap' }}>
+                    {analysis.explanation}
+                  </p>
+                )}
+
+                {analysis?.model_version && (
+                  <small>
+                    Model: {analysis.model_version}
+                  </small>
+                )}
 
               </>
             ) : (
-              <>
-
-                <div className="candidate-large-score">
-                  —
-                </div>
-
-                <p>
-                  AI analysis has not
-                  been generated for
-                  this application yet.
-                </p>
-
-              </>
+              <p>AI analysis has not been generated yet.</p>
             )}
 
-          </section>
+            <p className="dashboard-muted">
+              AI scores are screening indicators.
+              Final recruitment decisions remain with
+              the recruiter.
+            </p>
 
-          {/* HIGHLIGHTS */}
-
-          <section className="candidate-profile-card">
-
-            <span className="section-label">
-              Highlights
-            </span>
-
-            <h2>
-              Candidate Information
-            </h2>
-
-            <div className="candidate-strength-list">
-
-              {candidate.strengths.map(
-                (strength) => (
-
-                  <div key={strength}>
-
-                    <span>
-                      ✓
-                    </span>
-
-                    {strength}
-
-                  </div>
-
-                )
-              )}
-
-            </div>
+            <button
+              type="button"
+              className="dashboard-primary-btn"
+              disabled={busy}
+              onClick={runMatch}
+            >
+              {busy
+                ? 'Processing...'
+                : hasMatch
+                  ? 'Recalculate AI Match'
+                  : 'Run AI Match'}
+            </button>
 
           </section>
-
-          {/* ACTIONS */}
 
           <section className="candidate-profile-card">
 
@@ -1092,61 +638,67 @@ function CandidateProfile() {
               Recruitment
             </span>
 
-            <h2>
-              Candidate Actions
-            </h2>
+            <h2>Candidate Actions</h2>
 
             <div className="candidate-profile-actions">
 
-              <button
-                type="button"
-                className="profile-shortlist-btn"
-                onClick={() =>
-                  updateApplicationStatus(
-                    'Shortlisted'
-                  )
-                }
-              >
-                Shortlist Candidate
-              </button>
+              {status === 'applied' && (
+                <button
+                  type="button"
+                  className="dashboard-secondary-btn"
+                  disabled={busy}
+                  onClick={() => updateStatus('under_review')}
+                >
+                  Mark Under Review
+                </button>
+              )}
+
+              {['applied', 'under_review'].includes(status) && (
+                <button
+                  type="button"
+                  className="profile-shortlist-btn"
+                  disabled={busy}
+                  onClick={() => updateStatus('shortlisted')}
+                >
+                  Shortlist Candidate
+                </button>
+              )}
+
+              {status === 'shortlisted' && (
+                <Link
+                  to={`/schedule-interview?application=${application.application_id}`}
+                  className="profile-interview-btn"
+                >
+                  Schedule Interview
+                </Link>
+              )}
+
+              {status === 'interview_scheduled' && (
+                <Link
+                  to="/interviews"
+                  className="profile-interview-btn"
+                >
+                  Manage Interviews
+                </Link>
+              )}
+
+              {['applied', 'under_review', 'shortlisted'].includes(status) && (
+                <button
+                  type="button"
+                  className="profile-reject-btn"
+                  disabled={busy}
+                  onClick={() => updateStatus('rejected')}
+                >
+                  Reject Application
+                </button>
+              )}
 
               <Link
-                to={`/schedule-interview?candidate=${encodeURIComponent(
-                  candidate.name
-                )}&position=${encodeURIComponent(
-                  candidate.role
-                )}${
-                  candidate.isRealApplication
-                    ? `&application=${encodeURIComponent(
-                        candidate.id
-                      )}`
-                    : ''
-                }`}
-                className="profile-interview-btn"
-                onClick={() => {
-                  if (
-                    candidate.isRealApplication
-                  ) {
-                    updateApplicationStatus(
-                      'Interview'
-                    )
-                  }
-                }}
+                to="/review-applicants"
+                className="dashboard-secondary-btn"
               >
-                Schedule Interview
+                Review Applications
               </Link>
-
-              <button
-                type="button"
-                className="profile-reject-btn"
-                onClick={() =>
-                  updateApplicationStatus(
-                    'Rejected'
-                  )
-                }
-              >
-                Reject Application
-              </button>
 
             </div>
 

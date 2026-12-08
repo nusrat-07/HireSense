@@ -1,104 +1,76 @@
-import { useState } from 'react'
+
 import { Link } from 'react-router-dom'
 
 function ForgotPassword() {
-  const [email, setEmail] = useState('')
-  const [submitted, setSubmitted] = useState(false)
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
-
-    setSubmitted(true)
-  }
-
   return (
     <main className="forgot-page">
+
       <div className="forgot-container">
 
-        {!submitted ? (
-          <>
-            <div className="forgot-heading">
-              <span className="section-label">
-                Password Recovery
-              </span>
+        <div className="forgot-heading">
 
-              <h1>Forgot Your Password?</h1>
+          <span className="section-label">
+            Password Recovery
+          </span>
 
-              <p>
-                Enter the email address connected to your HireAI
-                account and we'll help you reset your password.
-              </p>
-            </div>
+          <h1>Forgot Your Password?</h1>
 
-            <form
-              className="forgot-form"
-              onSubmit={handleSubmit}
-            >
-              <div className="forgot-field">
-                <label htmlFor="reset-email">
-                  Email Address
-                </label>
+          <p>
+            Automated password recovery is currently
+            unavailable.
+          </p>
 
-                <input
-                  id="reset-email"
-                  type="email"
-                  placeholder="Enter your email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
-              </div>
+        </div>
 
-              <button
-                type="submit"
-                className="forgot-submit-btn"
-              >
-                Send Reset Link
-              </button>
-            </form>
+        <div style={{
+          padding: '20px',
+          background: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px',
+          margin: '24px 0',
+        }}>
 
-            <p className="forgot-back-text">
-              Remember your password?{' '}
+          <h3>Password Recovery Information</h3>
 
-              <Link to="/login">
-                Back to Login
-              </Link>
-            </p>
-          </>
-        ) : (
-          <div className="forgot-success">
+          <p style={{
+            marginTop: '10px',
+            lineHeight: 1.7,
+          }}>
+            Please contact the HireSense project
+            administrator for assistance recovering
+            access to your account.
+          </p>
 
-            <div className="forgot-success-icon">
-              ✓
-            </div>
+          <p style={{
+            marginTop: '12px',
+            fontSize: '14px',
+            color: '#64748b',
+          }}>
+            Never share your password with anyone.
+            No password reset email has been sent.
+          </p>
 
-            <h1>Check Your Email</h1>
+        </div>
 
-            <p>
-              If an account exists for <strong>{email}</strong>,
-              password reset instructions will be sent to that
-              email address.
-            </p>
+        <Link
+          to="/login"
+          className="forgot-login-btn"
+        >
+          Back to Login
+        </Link>
 
-            <button
-              type="button"
-              className="forgot-resend-btn"
-              onClick={() => setSubmitted(false)}
-            >
-              Try Another Email
-            </button>
+        <p className="forgot-back-text">
 
-            <Link
-              to="/login"
-              className="forgot-login-btn"
-            >
-              Back to Login
-            </Link>
+          Don't have an account?{' '}
 
-          </div>
-        )}
+          <Link to="/register">
+            Create Account
+          </Link>
+
+        </p>
 
       </div>
+
     </main>
   )
 }

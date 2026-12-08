@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
 /* =========================
    NAVBAR
 ========================= */
@@ -6784,7 +6785,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media(prefers-reduced-motion:reduce) { .premium-main-panel,.premium-floating-pill { animation:none !important; } .premium-features .feature-card,.how-it-works .step-card { transition:none !important; } }
 
 /* Wellfound-reference-inspired layout: scoped to the homepage. */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
 :root {--wf-pink:#e6007e;--wf-ink:#07151a;--wf-blush:#fff0f8;}
 .wf-hero,.wf-statement,.wf-split,.wf-dark-section,.wf-steps,.wf-final {font-family:'DM Sans',Arial,sans-serif;box-sizing:border-box;}
 .wf-hero *, .wf-statement *, .wf-split *, .wf-dark-section *, .wf-steps *, .wf-final * {box-sizing:border-box;}
