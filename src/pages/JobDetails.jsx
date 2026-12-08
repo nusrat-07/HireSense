@@ -398,31 +398,25 @@ function JobDetails() {
 
           <div>
 
-            <button
-              type="button"
-              className="apply-now-btn"
-              disabled
-              style={{
-                opacity: 0.6,
-                cursor: 'not-allowed',
-              }}
-            >
-              {isAvailable
-                ? 'Apply Now'
-                : 'Applications Closed'}
-            </button>
-
-            {isAvailable && (
-              <p
-                style={{
-                  marginTop: '10px',
-                  color: '#64748b',
-                  fontSize: '13px',
-                }}
+            {isAvailable ? (
+              <Link
+                to={`/apply/${id}`}
+                className="apply-now-btn"
               >
-                Application submission is not yet available.
-              </p>
+                Apply Now
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="apply-now-btn"
+                disabled
+                style={{ opacity: 0.6, cursor: 'not-allowed' }}
+              >
+                Applications Closed
+              </button>
             )}
+
+
 
           </div>
 

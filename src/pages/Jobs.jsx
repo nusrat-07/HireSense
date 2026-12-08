@@ -674,18 +674,12 @@ function Jobs() {
                     </Link>
 
                     {session?.role === 'candidate' && (
-                      <button
-                        type="button"
+                      <Link
+                        to={`/apply/${job.job_id}`}
                         className="dashboard-primary-btn"
-                        disabled
-                        title="Application integration is pending"
-                        style={{
-                          opacity: 0.6,
-                          cursor: 'not-allowed',
-                        }}
                       >
                         Apply Now
-                      </button>
+                      </Link>
                     )}
 
                   </div>

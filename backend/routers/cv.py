@@ -322,7 +322,7 @@ def upload_cv(
 
 @router.get(
     "/my-cvs",
-    response_model=list[CVResponse],
+    response_model=list[CVDetailResponse],
 )
 def get_my_cvs(
     db: Session = Depends(get_db),

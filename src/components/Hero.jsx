@@ -72,7 +72,7 @@ export default function Hero() {
           >
             {currentUser?.accountType === 'candidate'
               ? 'My Dashboard'
-              : 'Start hiring \u2192'}
+              : 'Start hiring →'}
           </Link>
 
           <Link
@@ -85,19 +85,28 @@ export default function Hero() {
         </div>
       </div>
 
-      {/* AI CV MATCHING DEMONSTRATION */}
+      {/* ANIMATED AI MATCH DEMONSTRATION */}
+
       <div className="hs-ai-floating">
 
         <div className="hs-ai-floating-ring">
+
           <div className="hs-ai-floating-center">
+
             <strong>92%</strong>
+
             <span>CV–Job Match</span>
+
           </div>
+
         </div>
 
         <div className="hs-ai-floating-status">
+
           <span className="hs-ai-floating-dot" />
+
           Strong Match
+
         </div>
 
         <span className="hs-ai-floating-label">
@@ -109,6 +118,7 @@ export default function Hero() {
         </small>
 
       </div>
+
     </section>
   )
 }

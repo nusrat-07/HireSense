@@ -62,7 +62,6 @@ function getCurrentUser() {
     }
 
     return user
-
   } catch {
     return null
   }

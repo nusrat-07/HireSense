@@ -333,15 +333,15 @@ export function HiringPlans() {
     },
     {
       title: 'AI assistance',
-      tag: 'UNDER DEVELOPMENT',
-      desc: 'AI-based CV parsing and matching are under development.',
+      tag: 'AI-POWERED SCREENING',
+      desc: 'AI-powered CV parsing and job matching to support recruitment decisions.',
       items: [
-        'CV skill extraction — planned',
-        'Job match scoring — planned',
-        'Skill-gap analysis — planned',
+        'Automated CV skill extraction',
+        'AI-based job match scoring',
+        'Skill-gap analysis',
       ],
       to: '/platform-features',
-      planned: true,
+      planned: false,
     },
   ]
 
